@@ -1,0 +1,28 @@
+services:
+  - type: web
+    name: bito-taminot-bot
+    runtime: python
+    plan: free
+    buildCommand: pip install -r requirements.txt
+    startCommand: python bot.py
+    envVars:
+      - key: PYTHON_VERSION
+        value: 3.12.6
+      - key: TELEGRAM_TOKEN
+        sync: false
+      - key: GEMINI_API_KEY
+        sync: false
+      - key: BITO_API_KEY
+        sync: false
+      - key: ALLOWED_USERS
+        sync: false
+      - key: BITO_ORG_ID
+        sync: false
+      - key: BITO_WAREHOUSE_ID
+        sync: false
+      - key: BITO_CURRENCY_ID
+        sync: false
+      - key: BITO_RESPONSIBLE_ID
+        sync: false
+      - key: BITO_PRICE_ID
+        sync: false
