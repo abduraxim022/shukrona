@@ -995,8 +995,12 @@ Faqat JSON qaytaring!
 async def _allowed(update: Update) -> bool:
     if not ALLOWED_USERS:
         return True
-    if update.effective_user.id not in ALLOWED_USERS:
-        await update.message.reply_text("❌ Sizga ruxsat yo'q.")
+    uid = update.effective_user.id if update.effective_user else None
+    if uid not in ALLOWED_USERS:
+        if update.callback_query:
+            await update.callback_query.answer("❌ Sizga ruxsat yo'q.", show_alert=True)
+        elif update.message:
+            await update.message.reply_text("❌ Sizga ruxsat yo'q.")
         return False
     return True
 
@@ -1034,6 +1038,7 @@ def _start_inline_menu() -> InlineKeyboardMarkup:
     ])
 
 async def cmd_start(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
+    if not await _allowed(update): return
     # Pastda avtomatik chiqadigan klaviaturani olib tashlash
     await update.message.reply_text(
         "👋 *Salom! Men Bito.uz Taminot va Ombor Botiman!*\n\n"
@@ -1049,9 +1054,15 @@ async def cmd_start(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
     await update.message.reply_text("⚡ *Tezkor bo'limlar:*", parse_mode="Markdown", reply_markup=_start_inline_menu())
 
 async def cmd_menu(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
+    if not await _allowed(update): return
     await update.message.reply_text("⚡ *Tezkor bo'limlar:*", parse_mode="Markdown", reply_markup=_start_inline_menu())
 
+async def cmd_myid(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
+    uid = update.effective_user.id if update.effective_user else 0
+    await update.message.reply_text(f"🆔 Sizning Telegram ID ingiz: `{uid}`", parse_mode="Markdown")
+
 async def cmd_help(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
+    if not await _allowed(update): return
     await update.message.reply_text(
         "🤖 *Bito.uz Ombor & Taminot Boti — To'liq Qo'llanma*\n\n"
         "1️⃣ *📸 Rasm yuborish (Faktura & Shtrix-kod)*\n"
@@ -1704,6 +1715,7 @@ async def _show_products(target_msg, uid: int, is_edit: bool = True):
 # ─── Tugmalar ─────────────────────────────────────────────────────
 
 async def on_button(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
+    if not await _allowed(update): return
     q   = update.callback_query
     uid = q.from_user.id
     await q.answer()
@@ -3269,6 +3281,7 @@ async def on_text(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
     await _handle_chatbot(update, ctx, text)
 
 async def on_show_products_btn(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
+    if not await _allowed(update): return
     q = update.callback_query
     uid = q.from_user.id
     await q.answer()
@@ -3794,8 +3807,9 @@ def main():
     )
 
     app.add_handler(add_conv)
-    app.add_handler(CommandHandler("start",      cmd_start))
-    app.add_handler(CommandHandler("menu",       cmd_menu))
+    app.add_handler(CommandHandler("start",       cmd_start))
+    app.add_handler(CommandHandler("menu",        cmd_menu))
+    app.add_handler(CommandHandler("myid",        cmd_myid))
     app.add_handler(CommandHandler("help",       cmd_help))
     app.add_handler(CommandHandler("status",     cmd_status))
     app.add_handler(CommandHandler("setup",      cmd_setup))
