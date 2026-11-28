@@ -1878,6 +1878,7 @@ async def on_button(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
                     parse_mode="Markdown",
                 )
             elif kind == "capitalize_products":
+                global _products_cache_ts
                 targets = pending.get("targets", [])
                 total = len(targets)
                 sem = asyncio.Semaphore(5)
@@ -1908,7 +1909,6 @@ async def on_button(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
                     parse_mode="Markdown",
                 )
             elif kind == "move_category":
-                global _products_cache_ts
                 cat_id = pending.get("category_id", "")
                 cat_name = pending.get("category_name", "")
                 created_new = False
