@@ -24,7 +24,7 @@ from telegram import (
     Update,
     InlineKeyboardButton,
     InlineKeyboardMarkup,
-    ReplyKeyboardMarkup,
+    ReplyKeyboardRemove,
     BotCommand,
 )
 from telegram.ext import (
@@ -59,7 +59,11 @@ ALLOWED_USERS  = [int(x) for x in os.getenv("ALLOWED_USERS", "").split(",") if x
 
 sessions: dict[int, dict] = {}
 _categories_cache: list[dict] = []
+_warehouses_cache: dict[str, str] = {}
 _price_ids_cache: dict[str, str] = {}
+_products_cache: list[dict] = []
+_products_cache_ts: float = 0.0
+_products_cache_lock = asyncio.Lock()
 PLU_FIELD_ID = "6a8a8027c6a65ff7396f2f65"
 
 AI_MODELS = [
@@ -69,26 +73,6 @@ AI_MODELS = [
     "gemini-3.6-flash",
     "gemini-3.5-flash",
 ]
-
-# Doimiy pastki menyu tugmalari
-BTN_ADD        = "✍️ Qo'lda qo'shish"
-BTN_STOCK      = "📦 Omborni tekshirish"
-BTN_PLU        = "🔢 PLU kodlari"
-BTN_SUPPLIERS  = "🏭 Taminotchilar"
-BTN_CATEGORIES = "📂 Kategoriyalar"
-BTN_STATUS     = "⚙️ Holat"
-BTN_HELP       = "❓ Yordam"
-
-MAIN_MENU_KB = ReplyKeyboardMarkup(
-    [
-        [BTN_ADD, BTN_STOCK],
-        [BTN_PLU, BTN_SUPPLIERS],
-        [BTN_CATEGORIES, BTN_STATUS],
-        [BTN_HELP],
-    ],
-    resize_keyboard=True,
-    is_persistent=True,
-)
 
 # ═══════════════════════════ TRANSLITERATSIYA ══════════════════════
 
@@ -112,6 +96,15 @@ def _to_latin(text: str) -> str:
     if not text:
         return ""
     return "".join(_CYR_TO_LAT.get(ch, ch) for ch in str(text)).strip()
+
+def _norm_search(text: str) -> str:
+    """Katta/kichik harf va barcha o'/o‘/o’/g'/apostroflarni birxillashtirish."""
+    if not text:
+        return ""
+    s = _to_latin(str(text)).lower()
+    for ch in ("'", "’", "‘", "ʻ", "`", "ʼ", "ˈ", '"', "-", "_"):
+        s = s.replace(ch, "")
+    return " ".join(s.split())
 
 # ═══════════════════════════ BITO API ══════════════════════════════
 
@@ -189,6 +182,17 @@ async def get_organizations() -> list:
 async def get_warehouses() -> list:
     return (await _post("/warehouse/get-all", {})).get("data", [])
 
+async def get_warehouses_map() -> dict[str, str]:
+    global _warehouses_cache
+    if _warehouses_cache:
+        return _warehouses_cache
+    whs = await get_warehouses()
+    _warehouses_cache = {
+        (w.get("_id") or w.get("id")): w.get("name", "Ombor")
+        for w in whs if (w.get("_id") or w.get("id"))
+    }
+    return _warehouses_cache
+
 async def get_currencies() -> list:
     return (await _get("/currency/get-all")).get("data", [])
 
@@ -237,18 +241,29 @@ async def get_product_prices(product_id: str) -> tuple[float, float]:
         return 0.0, 0.0
 
 def _extract_stock(product: dict) -> float:
-    """Mahsulotning ombordagi joriy qoldig'ini olish."""
+    """Barcha omborlar (Umumiy ombor) bo'yicha joriy qoldiqni hisoblash."""
     if not product:
         return 0.0
     wh_map = product.get("_warehouses") or {}
-    if WAREHOUSE_ID and WAREHOUSE_ID in wh_map:
-        return float(wh_map[WAREHOUSE_ID].get("amount", 0) or 0)
     if wh_map:
         return sum(float(v.get("amount", 0) or 0) for v in wh_map.values() if isinstance(v, dict))
-    for org in product.get("organizations") or []:
-        if org.get("organization_id") == ORG_ID:
-            return float(org.get("amount", 0) or 0)
+    orgs = product.get("organizations") or []
+    if orgs:
+        return sum(float(o.get("amount", 0) or 0) for o in orgs)
     return 0.0
+
+def _extract_stock_breakdown(product: dict, wh_names: dict[str, str]) -> str:
+    """Omborlar kesimida qoldiq matnini qaytarish."""
+    wh_map = product.get("_warehouses") or {}
+    parts = []
+    for wid, info in wh_map.items():
+        if not isinstance(info, dict):
+            continue
+        amt = float(info.get("amount", 0) or 0)
+        if amt != 0:
+            wname = wh_names.get(wid, "Ombor")
+            parts.append(f"{wname}: {amt:g}")
+    return ", ".join(parts)
 
 def _extract_unit_name(product: dict) -> str:
     m = product.get("measure") or {}
@@ -264,57 +279,92 @@ def _extract_plu(product: dict) -> str:
             return str(val)
     return ""
 
-async def find_plu_products(query: str = "", limit: int = 30) -> list[dict]:
-    """PLU bo'yicha yoki nom bo'yicha PLU li mahsulotlarni topish."""
-    q = (query or "").strip()
-    if q and not q.isdigit():
-        items = await search_products(q, limit=20)
-        if not items and _to_latin(q) != q:
-            items = await search_products(_to_latin(q), limit=20)
-        return items
+async def get_all_products_cached(force: bool = False) -> list[dict]:
+    """Barcha mahsulotlarni parallel yuklab 10 daqiqa keshda saqlash."""
+    global _products_cache, _products_cache_ts
+    now = time.time()
+    if not force and _products_cache and (now - _products_cache_ts) < 600:
+        return _products_cache
+    async with _products_cache_lock:
+        if not force and _products_cache and (time.time() - _products_cache_ts) < 600:
+            return _products_cache
+        async with httpx.AsyncClient(timeout=25) as client:
+            r1 = await client.post(f"{BITO_BASE}/product/get-paging", headers=H(), json={"page": 1, "limit": 200})
+            r1.raise_for_status()
+            d1 = r1.json().get("data", {})
+            total = int(d1.get("total", 0) or 0)
+            items = list(d1.get("data", []))
+            total_pages = (total + 199) // 200
+            if total_pages > 1:
+                sem = asyncio.Semaphore(6)
+                async def fetch_p(pg: int):
+                    async with sem:
+                        rp = await client.post(f"{BITO_BASE}/product/get-paging", headers=H(), json={"page": pg, "limit": 200})
+                        rp.raise_for_status()
+                        return rp.json().get("data", {}).get("data", [])
+                pages_res = await asyncio.gather(*(fetch_p(pg) for pg in range(2, total_pages + 1)), return_exceptions=True)
+                for res in pages_res:
+                    if isinstance(res, list):
+                        items.extend(res)
+            _products_cache = items
+            _products_cache_ts = time.time()
+    return _products_cache
 
-    # Raqamli PLU qidirish yoki barcha PLU larni chiqarish
-    matched = []
-    page = 1
-    while page <= 15:
-        d = await _post("/product/get-paging", {"page": page, "limit": 200})
-        data = d.get("data", {})
-        batch = data.get("data", [])
-        if not batch:
-            break
-        for it in batch:
-            plu = _extract_plu(it)
-            if not plu:
-                continue
-            if q:
-                if plu == q:
-                    return [it]
-            else:
-                matched.append(it)
-                if len(matched) >= limit:
-                    return matched
-        if len(batch) < 200:
-            break
-        page += 1
-    return matched
+def _update_cached_product(updated: dict):
+    if not updated or not _products_cache:
+        return
+    uid_val = updated.get("_id") or updated.get("id")
+    if not uid_val:
+        return
+    for idx, p in enumerate(_products_cache):
+        if (p.get("_id") or p.get("id")) == uid_val:
+            _products_cache[idx] = updated
+            return
+    _products_cache.insert(0, updated)
+
+async def find_plu_products(query: str = "", limit: int = 200) -> list[dict]:
+    """PLU bo'yicha yoki nom bo'yicha (katta/kichik, o/o' farqsiz) PLU li mahsulotlarni topish."""
+    all_prods = await get_all_products_cached()
+    q = (query or "").strip()
+    qn = _norm_search(q)
+
+    if q and q.isdigit():
+        exact = [it for it in all_prods if _extract_plu(it) == q]
+        if exact:
+            return exact
+        return [it for it in all_prods if q in _extract_plu(it)][:limit]
+
+    plu_items = [it for it in all_prods if _extract_plu(it)]
+    if not qn:
+        return plu_items[:limit]
+
+    scored = []
+    for it in all_prods:
+        nn = _norm_search(it.get("name", ""))
+        plu = _extract_plu(it)
+        if qn in nn or (plu and q in plu):
+            score = (2 if plu else 0) + (2 if nn == qn else (1 if nn.startswith(qn) else 0))
+            scored.append((score, it))
+    scored.sort(key=lambda x: -x[0])
+    return [x[1] for x in scored[:limit]]
 
 # ── Kategoriya moslashtirish ───────────────────────────────────────
 
 def match_category(ai_category: str, categories: list) -> Optional[dict]:
     if not ai_category:
         return None
-    ai_lower = ai_category.lower().strip()
+    ai_n = _norm_search(ai_category)
     for cat in categories:
-        if cat.get("name", "").lower() == ai_lower:
+        if _norm_search(cat.get("name", "")) == ai_n:
             return cat
     for cat in categories:
-        name = cat.get("name", "").lower()
-        if ai_lower in name or name in ai_lower:
+        cn = _norm_search(cat.get("name", ""))
+        if ai_n in cn or cn in ai_n:
             return cat
-    ai_words = set(ai_lower.split())
+    ai_words = set(ai_n.split())
     best, best_score = None, 0
     for cat in categories:
-        cat_words = set(cat.get("name", "").lower().split())
+        cat_words = set(_norm_search(cat.get("name", "")).split())
         score = len(ai_words & cat_words)
         if score > best_score:
             best_score, best = score, cat
@@ -331,14 +381,65 @@ async def find_by_barcode(barcode: str) -> Optional[dict]:
     except Exception:
         return None
 
-async def search_products(query: str, limit: int = 10) -> list[dict]:
-    if not query:
+async def search_products(query: str, limit: int = 30) -> list[dict]:
+    """Umumiy ombor bo'yicha katta/kichik harf va o/o'/o‘ farqsiz qidirish."""
+    q = (query or "").strip()
+    if not q:
         return []
+    qn = _norm_search(q)
     try:
-        d = await _post("/product/get-paging", {"page": 1, "limit": limit, "search": query})
+        all_prods = await get_all_products_cached()
+        scored = []
+        for it in all_prods:
+            name_n = _norm_search(it.get("name", ""))
+            barcode = str(it.get("barcode", "") or "")
+            if q == barcode:
+                scored.append((5, it))
+            elif qn and qn == name_n:
+                scored.append((4, it))
+            elif qn and name_n.startswith(qn):
+                scored.append((3, it))
+            elif qn and qn in name_n:
+                scored.append((2, it))
+            elif qn and all(w in name_n for w in qn.split() if len(w) >= 2):
+                scored.append((1, it))
+        scored.sort(key=lambda x: (-x[0], -_extract_stock(x[1])))
+        if scored:
+            return [x[1] for x in scored[:limit]]
+    except Exception as e:
+        logger.warning(f"Kesh qidiruv xatosi, API fallback: {e}")
+
+    # API fallback bir nechta variant bilan
+    variants = []
+    for v in (q, _to_latin(q), q.replace("'", "").replace("’", "").replace("‘", ""), q.replace("o", "o'")):
+        if v and v not in variants:
+            variants.append(v)
+    seen_ids = set()
+    res = []
+    for v in variants[:3]:
+        try:
+            d = await _post("/product/get-paging", {"page": 1, "limit": limit, "search": v})
+            for it in d.get("data", {}).get("data", []):
+                pid = it.get("_id") or it.get("id")
+                if pid not in seen_ids:
+                    seen_ids.add(pid)
+                    res.append(it)
+        except Exception:
+            pass
+    return res[:limit]
+
+async def get_products_by_category(cat_id: str, limit: int = 200) -> list[dict]:
+    try:
+        d = await _post("/product/get-paging", {"page": 1, "limit": limit, "category_id": cat_id})
         return d.get("data", {}).get("data", [])
     except Exception:
-        return []
+        all_prods = await get_all_products_cached()
+        return [p for p in all_prods if p.get("category_id") == cat_id][:limit]
+
+async def get_products_by_supplier(sup_id: str, limit: int = 200) -> list[dict]:
+    all_prods = await get_all_products_cached()
+    matched = [p for p in all_prods if sup_id in (p.get("supplier_ids") or [])]
+    return matched[:limit]
 
 async def find_by_name(name: str, original_name: str = "") -> Optional[dict]:
     for q in [name, original_name]:
@@ -346,9 +447,9 @@ async def find_by_name(name: str, original_name: str = "") -> Optional[dict]:
             continue
         items = await search_products(q, limit=10)
         if items:
-            q_l = q.lower()
+            qn = _norm_search(q)
             for it in items:
-                if q_l in it.get("name", "").lower():
+                if qn in _norm_search(it.get("name", "")):
                     return it
             return items[0]
     return None
@@ -402,8 +503,14 @@ async def create_product(
 
     return (await _post("/product/create", payload)).get("data", {})
 
-async def update_product(product_id: str, new_name: Optional[str] = None, new_plu: Optional[str] = None) -> tuple[dict, bool]:
-    """Mahsulot nomi yoki PLU kodini yangilash. Qaytaradi: (data, plu_saqlandimi)."""
+async def update_product(
+    product_id: str,
+    new_name: Optional[str] = None,
+    new_plu: Optional[str] = None,
+    new_barcode: Optional[str] = None,
+    new_category_id: Optional[str] = None,
+) -> tuple[dict, bool, dict]:
+    """Mahsulot nomi, PLU, shtrix-kod yoki kategoriyasini yangilash. Qaytaradi: (data, plu_saqlandimi, refetched)."""
     cur = (await _get(f"/product/get-by-id/{product_id}")).get("data") or {}
     if not cur:
         raise RuntimeError("Mahsulot Bito.uz da topilmadi")
@@ -421,6 +528,11 @@ async def update_product(product_id: str, new_name: Optional[str] = None, new_pl
             "standard":              o.get("standard", 0),
         })
 
+    barcode_val = new_barcode if new_barcode is not None else (cur.get("barcode", "") or "")
+    barcodes_val = cur.get("barcodes", []) or []
+    if new_barcode is not None:
+        barcodes_val = [{"barcode": new_barcode, "is_active": True}] if new_barcode else []
+
     payload = {
         "_id":             product_id,
         "name":            _to_latin(new_name) if new_name else cur.get("name", ""),
@@ -433,12 +545,13 @@ async def update_product(product_id: str, new_name: Optional[str] = None, new_pl
         "is_marked":       bool(cur.get("is_marked", False)),
         "is_variant":      bool(cur.get("is_variant", False)),
         "box_item":        cur.get("box_item", 0) or 0,
-        "barcode":         cur.get("barcode", "") or "",
-        "barcodes":        cur.get("barcodes", []) or [],
+        "barcode":         barcode_val,
+        "barcodes":        barcodes_val,
         "supplier_ids":    cur.get("supplier_ids", []) or [],
     }
-    if cur.get("category_id"):
-        payload["category_id"] = cur["category_id"]
+    cat_val = new_category_id if new_category_id is not None else cur.get("category_id")
+    if cat_val:
+        payload["category_id"] = cat_val
     if cur.get("warehouse_number"):
         payload["warehouse_number"] = cur["warehouse_number"]
 
@@ -455,11 +568,13 @@ async def update_product(product_id: str, new_name: Optional[str] = None, new_pl
         payload["custom_fields"] = cfs
 
     res = (await _put("/product/update", payload)).get("data", {})
+    refetched = (await _get(f"/product/get-by-id/{product_id}")).get("data") or {}
+    if refetched:
+        _update_cached_product(refetched)
     plu_saved = True
     if new_plu is not None:
-        refetched = (await _get(f"/product/get-by-id/{product_id}")).get("data") or {}
         plu_saved = (_extract_plu(refetched) == str(new_plu).strip())
-    return res, plu_saved
+    return res, plu_saved, refetched
 
 async def update_supplier_name(supplier_id: str, new_name: str) -> dict:
     """Taminotchi nomini yangilash."""
@@ -595,18 +710,39 @@ MUHIM QOIDALAR:
     ])
     return _clean_json(raw)
 
-def ai_rank_suppliers(product_names: list[str], suppliers: list[dict], hint: str = "") -> tuple[list[dict], list[dict]]:
+_PRODUCT_SUPPLIER_HINTS = {
+    ("non", "baranki", "bulochka", "baton", "lepeshka", "xleb", "pechen", "tort", "pishiriq", "keks", "vafli"): ("novvoy", "pishiriq", "konditer", "shirinlik", "crafers", "yashkino", "miller", "fayz"),
+    ("sut", "milk", "qatiq", "tvarog", "smetana", "qaymoq", "kefir", "sir", "pishloq", "maslo", "saryog"): ("sut", "milk", "smetana", "sir", "tvarog", "maselko", "lactel", "president"),
+    ("suv", "cola", "pepsi", "fanta", "sprite", "sok", "sharbat", "ichimlik", "energetik", "flash", "pulpy", "borjomi", "choy", "kofe", "nescafe"): ("suv", "cola", "pepsi", "ichimlik", "flash", "pulpy", "borjomj", "choy", "nescafe"),
+    ("gosht", "kolbasa", "sosiska", "tovuq", "akarachka", "farsh", "chuchvara"): ("gosht", "kolbasa", "akarachka", "chuchvara", "sherin", "toxtaniyoz"),
+    ("olma", "banan", "uzum", "anor", "kartoshka", "piyoz", "sabzi", "pomidor", "bodring", "meva"): ("kartoshka", "piyoz", "meva"),
+    ("chips", "lays", "semichka", "pist", "bodom", "yeryongoq", "popcorn", "kukuruz", "lapsha", "rollton", "bigbon", "buldak"): ("chips", "lays", "semichka", "popcorn", "rollton", "bigbon", "buldak", "pista"),
+    ("sovun", "shampun", "gel", "salfetka", "bumaga", "qogoz", "pampers", "parfum", "tish", "krem", "poroshok"): ("sovun", "parfumeria", "salfetka", "bumaga", "pampers", "gel"),
+    ("shokolad", "konfet", "kinder", "snikers", "chupa", "saqich", "xolva", "qand", "shirin"): ("shirinlik", "kinder", "snikers", "crafers", "konditer", "saqich", "xolva", "qand"),
+    ("tuxum", "bedana"): ("tuxum", "bedana"),
+    ("guruch", "un", "makaron", "yog", "shakar", "tuz", "tamat", "ziravor", "priprava"): ("guruch", "tamat", "predprava", "shakar"),
+}
+
+def ai_rank_suppliers(
+    product_names: list[str],
+    suppliers: list[dict],
+    hint: str = "",
+    preferred_ids: Optional[list[str]] = None,
+) -> tuple[list[dict], list[dict]]:
     """Mahsulot nomlariga eng yaqin taminotchilarni tepaga saralash."""
     if not suppliers:
         return [], []
-    # Kalit so'zlar bo'yicha tezkor tekshiruv (fallback)
-    q_words = set()
-    for p in product_names + ([hint] if hint else []):
-        for w in re.split(r"\W+", str(p).lower()):
-            if len(w) >= 3:
-                q_words.add(w)
 
     top_indices: list[int] = []
+
+    # 1) Mavjud mahsulotga biriktirilgan taminotchilar birinchi o'rinda
+    if preferred_ids:
+        pref_set = set(preferred_ids)
+        for i, s in enumerate(suppliers, 1):
+            if (s.get("_id") or s.get("id")) in pref_set and i not in top_indices:
+                top_indices.append(i)
+
+    # 2) AI orqali eng yaqin taminotchilarni aniqlash
     try:
         sup_lines = "\n".join(f"{i}: {s.get('name', '')}" for i, s in enumerate(suppliers, 1))
         prods_str = ", ".join(product_names[:10])
@@ -626,9 +762,15 @@ def ai_rank_suppliers(product_names: list[str], suppliers: list[dict], hint: str
     except Exception as e:
         logger.warning(f"AI supplier rank fallback: {e}")
 
-    # Kalit so'z mosligini ham qo'shish
+    # 3) So'zlar va o'zbek/ruscha assotsiatsiya qoidalari (har doim ishlaydi)
+    norm_prods = " ".join(_norm_search(p) for p in product_names + ([hint] if hint else []))
+    q_words = {w for w in norm_prods.split() if len(w) >= 3}
+    for p_keys, s_keys in _PRODUCT_SUPPLIER_HINTS.items():
+        if any(pk in norm_prods for pk in p_keys):
+            q_words.update(s_keys)
+
     for i, s in enumerate(suppliers, 1):
-        sname = s.get("name", "").lower()
+        sname = _norm_search(s.get("name", ""))
         if any(w in sname for w in q_words) and i not in top_indices:
             top_indices.append(i)
 
@@ -684,7 +826,13 @@ FAQAT quyidagi JSON formatlaridan birini qaytaring:
 6) Agar foydalanuvchi taminotchi nomini o'zgartirmoqchi bo'lsa ("taminotchi retro ni Retro Market ga ozgartir", "muhiddin aka taminotchi nomini Novvoy Muhiddin qil"):
 {{"action": "rename_supplier", "supplier_query": "eski taminotchi nomi", "new_name": "yangi nom"}}
 
-7) Oddiy savol, salomlashish yoki tushuntirish bo'lsa:
+7) Agar foydalanuvchi ma'lum bir kategoriya bo'yicha mahsulotlarni filtrlashni so'rasa ("nam salfetkalar kategoriyasi", "dudlangan mahsulotlarni chiqar", "kategoriya bo'yicha"):
+{{"action": "filter_category", "query": "kategoriya nomi (umumiy ro'yxat bo'lsa bo'sh qoldiring)"}}
+
+8) Agar foydalanuvchi ma'lum bir taminotchi bo'yicha mahsulotlarni filtrlashni so'rasa ("retro taminotchi mahsulotlari", "muhiddin aka tovarlarini chiqar"):
+{{"action": "filter_supplier", "query": "taminotchi nomi (umumiy ro'yxat bo'lsa bo'sh qoldiring)"}}
+
+9) Oddiy savol, salomlashish yoki tushuntirish bo'lsa:
 {{"action": "reply", "text": "O'zbek tilida qisqa va foydali javob"}}
 
 Faqat JSON qaytaring!
@@ -719,37 +867,49 @@ def _esc(s) -> str:
 
 # ═══════════════════════════ COMMANDS ══════════════════════════════
 
+def _start_inline_menu() -> InlineKeyboardMarkup:
+    return InlineKeyboardMarkup([
+        [
+            InlineKeyboardButton("✍️ Qo'lda qo'shish", callback_data="menu_add"),
+            InlineKeyboardButton("📦 Ombor qidirish", callback_data="menu_stock_hint"),
+        ],
+        [
+            InlineKeyboardButton("🔢 PLU kodlari", callback_data="menu_plu"),
+            InlineKeyboardButton("📂 Kategoriyalar", callback_data="menu_cats"),
+        ],
+        [
+            InlineKeyboardButton("🏭 Taminotchilar", callback_data="menu_sups"),
+            InlineKeyboardButton("⚙️ Holat", callback_data="menu_status"),
+        ],
+    ])
+
 async def cmd_start(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
+    # Pastda avtomatik chiqadigan klaviaturani olib tashlash
     await update.message.reply_text(
         "👋 *Salom! Men Bito.uz Taminot va Ombor Botiman!*\n\n"
-        "📸 *Faktura rasmini yuboring* — AI ruscha/boshqa nomlarni lotinchaga o'girib, dona/kg ni tahlil qiladi\n"
-        "✍️ */add* — Qo'lda shablon forma orqali kiritish\n"
+        "📸 *Faktura rasmini yuboring* — AI lotinchaga o'girib, dona/kg ni tahlil qiladi\n"
         "💬 *Chatbot* — Shunchaki yozing:\n"
-        "   _«non nechta bor»_\n"
-        "   _«shunga 10 ta qosh»_\n\n"
-        "📋 *Buyruqlar:*\n"
-        "/add — Qo'lda qo'shish\n"
-        "/stock — Omborni tekshirish\n"
-        "/suppliers — Taminotchilar\n"
-        "/categories — Kategoriyalar\n"
-        "/status — Ulanish holati\n"
-        "/setup — Bito IDlar\n"
-        "/help — Yordam",
+        "   • _«non nechta bor»_ / _«baranki narxi»_\n"
+        "   • _«olma plu nechchi»_ / _«shunga 10 ta qosh»_\n"
+        "   • _«chupa chups nomini ... ga ozgartir»_\n\n"
+        "📋 Buyruqlar pastdagi *Menu (/)* tugmasida doim tayyor:",
         parse_mode="Markdown",
-        reply_markup=MAIN_MENU_KB,
+        reply_markup=ReplyKeyboardRemove(),
     )
+    await update.message.reply_text("⚡ *Tezkor bo'limlar:*", parse_mode="Markdown", reply_markup=_start_inline_menu())
+
+async def cmd_menu(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
+    await update.message.reply_text("⚡ *Tezkor bo'limlar:*", parse_mode="Markdown", reply_markup=_start_inline_menu())
 
 async def cmd_help(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
     await update.message.reply_text(
         "🤖 *Bot imkoniyatlari:*\n\n"
-        "1️⃣ *Faktura rasmi* — rasm yuboring, AI hammasini lotinchada o'qiydi, omborda borlarini ko'rsatadi.\n"
-        "2️⃣ *Qo'lda kiritish* (`/add`) — bosqichma-bosqich shablon forma.\n"
-        "3️⃣ *AI Chatbot* — matn yozib so'rang:\n"
-        "   • `non nechta bor?` → ombordagi qoldiqni aytadi\n"
-        "   • `shunga 10 ta qosh` → sizdan tasdiq so'rab, omborga qo'shadi\n"
-        "4️⃣ *Kategoriyalar & Aksiya* — chegirma (`50000` yoki `10%`) qo'shish mumkin.",
+        "1️⃣ *Faktura rasmi* — rasm yuboring, AI lotinchada o'qiydi va omborda borlarini ko'rsatadi.\n"
+        "2️⃣ *Qo'lda kiritish* (`/add`) — yaqin taminotchilar bilan bosqichma-bosqich forma.\n"
+        "3️⃣ *Filtrlash & Tahrirlash* — `/categories`, `/suppliers`, `/plu`, `/stock` orqali barcha mahsulotlarni filtrlab, `[✏️ N]` tugmasi bilan tahrirlang.\n"
+        "4️⃣ *AI Chatbot* — qoldiq, narx, PLU so'rash, omborga qo'shish, nom/PLU/taminotchi o'zgartirish.",
         parse_mode="Markdown",
-        reply_markup=MAIN_MENU_KB,
+        reply_markup=ReplyKeyboardRemove(),
     )
 
 async def cmd_status(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
@@ -772,17 +932,43 @@ async def cmd_status(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
     except Exception as e:
         await msg.edit_text(f"❌ Ulanib bo'lmadi:\n{e}")
 
+async def _send_categories_picker(target_msg, page: int = 0, edit: bool = False):
+    cats = await get_categories()
+    if not cats:
+        txt = "📭 Kategoriyalar topilmadi."
+        await (target_msg.edit_text(txt) if edit else target_msg.reply_text(txt))
+        return
+    per_page = 8
+    total_pages = max(1, (len(cats) + per_page - 1) // per_page)
+    page = max(0, min(page, total_pages - 1))
+    slice_cats = cats[page * per_page : (page + 1) * per_page]
+
+    kb = []
+    for c in slice_cats:
+        cid = c.get("_id") or c.get("id")
+        cname = c.get("name", "")[:32]
+        cnt = c.get("item_count", 0)
+        kb.append([InlineKeyboardButton(f"📂 {cname} ({cnt})", callback_data=f"cat_pick:{cid}")])
+
+    nav = []
+    if page > 0:
+        nav.append(InlineKeyboardButton("⬅️ Oldingi", callback_data=f"cat_page:{page-1}"))
+    if page < total_pages - 1:
+        nav.append(InlineKeyboardButton("Keyingi ➡️", callback_data=f"cat_page:{page+1}"))
+    if nav:
+        kb.append(nav)
+
+    txt = f"📂 *Kategoriya bo'yicha filtrlash ({page+1}/{total_pages}):*\nTanlang:"
+    if edit:
+        await target_msg.edit_text(txt, parse_mode="Markdown", reply_markup=InlineKeyboardMarkup(kb))
+    else:
+        await target_msg.reply_text(txt, parse_mode="Markdown", reply_markup=InlineKeyboardMarkup(kb))
+
 async def cmd_categories(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
     if not await _allowed(update): return
-    msg = await update.message.reply_text("🔄 Yuklanmoqda...")
+    msg = await update.message.reply_text("🔄 Kategoriyalar yuklanmoqda...")
     try:
-        cats = await get_categories()
-        lines = ["📂 *Kategoriyalar ro'yxati:*\n"]
-        for c in cats[:30]:
-            lines.append(f"• {_esc(c.get('name',''))} ({c.get('item_count',0)} mahsulot)")
-        if len(cats) > 30:
-            lines.append(f"\n...va yana {len(cats)-30} ta")
-        await msg.edit_text("\n".join(lines), parse_mode="Markdown")
+        await _send_categories_picker(msg, page=0, edit=True)
     except Exception as e:
         await msg.edit_text(f"❌ Xato:\n{e}")
 
@@ -811,49 +997,60 @@ async def cmd_setup(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
     except Exception as e:
         await msg.edit_text(f"❌ Xato:\n{e}")
 
+async def _send_suppliers_picker(target_msg, page: int = 0, edit: bool = False):
+    sups = await get_suppliers()
+    if not sups:
+        txt = "📭 Taminotchilar topilmadi."
+        await (target_msg.edit_text(txt) if edit else target_msg.reply_text(txt))
+        return
+    per_page = 10
+    total_pages = max(1, (len(sups) + per_page - 1) // per_page)
+    page = max(0, min(page, total_pages - 1))
+    slice_sups = sups[page * per_page : (page + 1) * per_page]
+
+    kb = []
+    for s in slice_sups:
+        sid = s.get("_id") or s.get("id")
+        sname = s.get("name", "")[:35]
+        kb.append([InlineKeyboardButton(f"🏭 {sname}", callback_data=f"sup_pick:{sid}")])
+
+    nav = []
+    if page > 0:
+        nav.append(InlineKeyboardButton("⬅️ Oldingi", callback_data=f"sup_page:{page-1}"))
+    if page < total_pages - 1:
+        nav.append(InlineKeyboardButton("Keyingi ➡️", callback_data=f"sup_page:{page+1}"))
+    if nav:
+        kb.append(nav)
+
+    txt = f"🏭 *Taminotchi bo'yicha filtrlash ({page+1}/{total_pages}, jami {len(sups)} ta):*\nTanlang (yoki chatda nomini yozing):"
+    if edit:
+        await target_msg.edit_text(txt, parse_mode="Markdown", reply_markup=InlineKeyboardMarkup(kb))
+    else:
+        await target_msg.reply_text(txt, parse_mode="Markdown", reply_markup=InlineKeyboardMarkup(kb))
+
 async def cmd_suppliers(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
     if not await _allowed(update): return
-    msg = await update.message.reply_text("🔄 Yuklanmoqda...")
+    msg = await update.message.reply_text("🔄 Taminotchilar yuklanmoqda...")
     try:
-        sups = await get_suppliers()
-        if not sups:
-            await msg.edit_text("📭 Taminotchilar topilmadi.")
-            return
-        lines = [f"🏭 *Barcha taminotchilar ({len(sups)} ta):*\n"]
-        for i, s in enumerate(sups, 1):
-            lines.append(f"{i}. {_esc(s.get('name', ''))}")
-        chunks = []
-        cur = ""
-        for ln in lines:
-            if len(cur) + len(ln) + 1 > 3700:
-                chunks.append(cur)
-                cur = ln
-            else:
-                cur = f"{cur}\n{ln}" if cur else ln
-        if cur:
-            chunks.append(cur)
-        await msg.edit_text(chunks[0], parse_mode="Markdown")
-        for ch in chunks[1:]:
-            await update.message.reply_text(ch, parse_mode="Markdown")
+        await _send_suppliers_picker(msg, page=0, edit=True)
     except Exception as e:
         await msg.edit_text(f"❌ Xato:\n{e}")
 
 async def cmd_stock(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
-    """Ombordagi mahsulotni tekshirish."""
+    """Umumiy ombor bo'yicha mahsulot qidirish."""
     if not await _allowed(update): return
     query = " ".join(ctx.args).strip() if ctx.args else ""
     if not query:
         await update.message.reply_text(
-            "📦 Qaysi mahsulotni tekshirmoqchisiz?\n"
-            "Shunchaki nomini yozing (masalan: `non nechta bor` yoki `chupa chups`).",
+            "📦 Qaysi mahsulotni qidirmoqchisiz?\n"
+            "Shunchaki nomini yozing (katta/kichik harf va o/o' farqi yo'q, masalan: `orik` yoki `non nechta bor`).",
             parse_mode="Markdown",
-            reply_markup=MAIN_MENU_KB,
         )
         return
     await _reply_stock_check(update.message, ctx, query)
 
 async def cmd_plu(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
-    """Mahsulotlarning PLU raqamlarini ko'rish."""
+    """Mahsulotlarning PLU raqamlarini filtrlash va tahrirlash."""
     if not await _allowed(update): return
     query = " ".join(ctx.args).strip() if ctx.args else ""
     await _reply_plu_check(update.message, ctx, query)
@@ -867,7 +1064,6 @@ async def cmd_price(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
             "💰 Qaysi mahsulot narxini ko'rmoqchisiz?\n"
             "Masalan: `baranki narxi` yoki `/price chupa chups`.",
             parse_mode="Markdown",
-            reply_markup=MAIN_MENU_KB,
         )
         return
     await _reply_stock_check(update.message, ctx, query)
@@ -968,6 +1164,7 @@ async def on_photo(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
             "bito_name":         found.get("name") if found else None,
             "bito_stock":        _extract_stock(found) if found else 0.0,
             "bito_unit":         _extract_unit_name(found) if found else unit_label,
+            "bito_supplier_ids": found.get("supplier_ids", []) if found else [],
             "is_new":            found is None,
         })
 
@@ -996,6 +1193,7 @@ async def _send_numbered_suppliers(
     mode: str,
     hint: str = "",
     edit_first: bool = False,
+    preferred_ids: Optional[list[str]] = None,
 ):
     """Faqat mahsulotga eng yaqin taminotchilarni raqamlab chiqarish (barchasi ixtiyoriy)."""
     all_sups = await get_suppliers()
@@ -1004,7 +1202,9 @@ async def _send_numbered_suppliers(
         await (target_msg.edit_text(err) if edit_first else target_msg.reply_text(err))
         return
 
-    top_sups, other_sups = await asyncio.to_thread(ai_rank_suppliers, product_names, all_sups, hint)
+    top_sups, other_sups = await asyncio.to_thread(
+        ai_rank_suppliers, product_names, all_sups, hint, preferred_ids
+    )
     shown_sups = top_sups if top_sups else all_sups[:10]
     ctx.user_data["waiting_supplier_choice"] = {
         "mode": mode,
@@ -1047,13 +1247,17 @@ async def _ask_supplier(ctx: ContextTypes.DEFAULT_TYPE, msg, uid: int, hint: str
         f"  💰 Umumiy narx: *{_fmt(sess['total_sum'])} so'm*\n",
     ]
     prod_names = []
+    pref_sup_ids = []
     for i, p in enumerate(prods[:12], 1):
         pname = p["bito_name"] if not p["is_new"] else p["ai_name"]
         prod_names.append(pname)
+        for sid in (p.get("bito_supplier_ids") or []):
+            if sid not in pref_sup_ids:
+                pref_sup_ids.append(sid)
         if not p["is_new"]:
             lines.append(
                 f"{i}. ✅ *{_esc(p['bito_name'])}* "
-                f"(Omborda: {p.get('bito_stock', 0):g} {p.get('bito_unit', 'dona')}) "
+                f"(Umumiy ombor: {p.get('bito_stock', 0):g} {p.get('bito_unit', 'dona')}) "
                 f"→ +{p['ai_qty']:g} {p['ai_unit']}"
             )
         else:
@@ -1065,7 +1269,8 @@ async def _ask_supplier(ctx: ContextTypes.DEFAULT_TYPE, msg, uid: int, hint: str
         lines.append(f"...va yana {len(prods) - 12} ta")
 
     await _send_numbered_suppliers(
-        msg, ctx, "\n".join(lines), prod_names, mode="session", hint=hint, edit_first=True
+        msg, ctx, "\n".join(lines), prod_names, mode="session", hint=hint,
+        edit_first=True, preferred_ids=pref_sup_ids,
     )
 
 # ─── Mahsulotlar ro'yxati + aksiya ────────────────────────────────
@@ -1180,6 +1385,148 @@ async def on_button(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
             )
         except Exception as e:
             await q.edit_message_text(f"❌ Xato yuz berdi:\n{e}")
+        return
+
+    if q.data == "menu_stock_hint":
+        await q.message.reply_text("📦 Qidirmoqchi bo'lgan mahsulotingiz nomini (yoki shtrix-kodini) yozing:")
+        return
+
+    if q.data == "menu_plu":
+        await _reply_plu_check(q.message, ctx, "")
+        return
+
+    if q.data == "menu_cats":
+        await _send_categories_picker(q.message, page=0, edit=False)
+        return
+
+    if q.data == "menu_sups":
+        await _send_suppliers_picker(q.message, page=0, edit=False)
+        return
+
+    if q.data == "menu_status":
+        cats = await get_categories()
+        await q.message.reply_text(
+            f"✅ *Bito.uz ulanishi faol!* (Kategoriyalar: {len(cats)} ta)",
+            parse_mode="Markdown",
+        )
+        return
+
+    if q.data.startswith("cat_page:"):
+        pg = int(q.data.split(":")[1])
+        await _send_categories_picker(q.message, page=pg, edit=True)
+        return
+
+    if q.data.startswith("cat_pick:"):
+        cid = q.data.split(":", 1)[1]
+        await q.edit_message_text("🔎 Kategoriya mahsulotlari yuklanmoqda...")
+        items = await get_products_by_category(cid, limit=200)
+        cname = cid
+        for c in await get_categories():
+            if (c.get("_id") or c.get("id")) == cid:
+                cname = c.get("name", cid)
+                break
+        ctx.user_data["browse_state"] = {
+            "title": f"📂 *{_esc(cname)}*",
+            "items": items,
+            "page":  0,
+        }
+        await _render_product_browser(q.message, ctx, page=0, edit=True)
+        return
+
+    if q.data.startswith("sup_page:"):
+        pg = int(q.data.split(":")[1])
+        await _send_suppliers_picker(q.message, page=pg, edit=True)
+        return
+
+    if q.data.startswith("sup_pick:"):
+        sid = q.data.split(":", 1)[1]
+        await q.edit_message_text("🔎 Taminotchi mahsulotlari yuklanmoqda...")
+        items = await get_products_by_supplier(sid, limit=200)
+        sname = sid
+        for s in await get_suppliers():
+            if (s.get("_id") or s.get("id")) == sid:
+                sname = s.get("name", sid)
+                break
+        ctx.user_data["browse_state"] = {
+            "title": f"🏭 *{_esc(sname)}*",
+            "items": items,
+            "page":  0,
+        }
+        await _render_product_browser(q.message, ctx, page=0, edit=True)
+        return
+
+    if q.data.startswith("browse_page:"):
+        pg = int(q.data.split(":")[1])
+        await _render_product_browser(q.message, ctx, page=pg, edit=True)
+        return
+
+    if q.data == "browse_back":
+        ctx.user_data.pop("waiting_product_edit", None)
+        st = ctx.user_data.get("browse_state")
+        if not st:
+            await q.edit_message_text("❌ Ro'yxat topilmadi.")
+            return
+        await _render_product_browser(q.message, ctx, page=st.get("page", 0), edit=True)
+        return
+
+    if q.data.startswith("pedit_idx:"):
+        idx = int(q.data.split(":")[1])
+        st = ctx.user_data.get("browse_state") or {}
+        items = st.get("items") or []
+        if 0 <= idx < len(items):
+            pid = items[idx].get("_id") or items[idx].get("id")
+            await _show_product_edit_card(q.message, ctx, pid, edit=True)
+        else:
+            await q.edit_message_text("❌ Mahsulot topilmadi.")
+        return
+
+    if q.data == "pedit_cancel":
+        ctx.user_data.pop("waiting_product_edit", None)
+        pid = ctx.user_data.get("editing_product_id")
+        if pid:
+            await _show_product_edit_card(q.message, ctx, pid, edit=True)
+        else:
+            await q.edit_message_text("❌ Bekor qilindi.")
+        return
+
+    if q.data.startswith("pedit_act:"):
+        act = q.data.split(":")[1]
+        pid = ctx.user_data.get("editing_product_id")
+        if not pid:
+            await q.edit_message_text("❌ Mahsulot topilmadi.")
+            return
+        if act == "cat":
+            cats = await get_categories()
+            kb = []
+            for c in cats[:16]:
+                cid = c.get("_id") or c.get("id")
+                kb.append([InlineKeyboardButton(f"📂 {c.get('name','')[:30]}", callback_data=f"pedit_setcat:{cid}")])
+            kb.append([InlineKeyboardButton("❌ Bekor qilish", callback_data="pedit_cancel")])
+            await q.edit_message_text("📂 *Yangi kategoriyani tanlang:*", parse_mode="Markdown", reply_markup=InlineKeyboardMarkup(kb))
+            return
+
+        prompts = {
+            "name":    "✏️ *Yangi mahsulot nomini yozing* (lotinchaga o'giriladi):",
+            "plu":     "🔢 *Yangi PLU raqamini yozing:*",
+            "barcode": "🔖 *Yangi shtrix-kodni yozing:*",
+        }
+        ctx.user_data["waiting_product_edit"] = {"pid": pid, "field": act}
+        kb = InlineKeyboardMarkup([[InlineKeyboardButton("❌ Bekor qilish", callback_data="pedit_cancel")]])
+        await q.edit_message_text(prompts.get(act, "Yangi qiymatni yozing:"), parse_mode="Markdown", reply_markup=kb)
+        return
+
+    if q.data.startswith("pedit_setcat:"):
+        cid = q.data.split(":", 1)[1]
+        pid = ctx.user_data.get("editing_product_id")
+        if not pid:
+            await q.edit_message_text("❌ Mahsulot topilmadi.")
+            return
+        await q.edit_message_text("⏳ Kategoriya yangilanmoqda...")
+        try:
+            await update_product(pid, new_category_id=cid)
+            await _show_product_edit_card(q.message, ctx, pid, edit=True)
+        except Exception as e:
+            await q.edit_message_text(f"❌ Xato:\n{e}")
         return
 
     if q.data == "chat_edit_cancel":
@@ -1413,12 +1760,128 @@ async def on_button(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
 
 # ═══════════════════════════ CHATBOT & MATN ════════════════════════
 
+async def _render_product_browser(target_msg, ctx: ContextTypes.DEFAULT_TYPE, page: int = 0, edit: bool = True):
+    """Filtrlangan mahsulot yoki PLU ro'yxatini tahrirlash tugmalari bilan ko'rsatish."""
+    st = ctx.user_data.get("browse_state")
+    if not st or not st.get("items"):
+        txt = "📭 Mahsulot topilmadi."
+        await (target_msg.edit_text(txt) if edit else target_msg.reply_text(txt))
+        return
+
+    items = st["items"]
+    title = st.get("title", "📦 Mahsulotlar")
+    per_page = 8
+    total_pages = max(1, (len(items) + per_page - 1) // per_page)
+    page = max(0, min(page, total_pages - 1))
+    st["page"] = page
+    start = page * per_page
+    slice_items = items[start : start + per_page]
+
+    wh_names = await get_warehouses_map()
+    lines = [f"{title} *({len(items)} ta | {page+1}/{total_pages}-sahifa):*\n"]
+    edit_btns = []
+    for idx_in_page, it in enumerate(slice_items):
+        global_idx = start + idx_in_page
+        num = global_idx + 1
+        name = it.get("name", "")
+        stock = _extract_stock(it)
+        unit = _extract_unit_name(it)
+        plu = _extract_plu(it)
+        plu_s = f" | PLU: `{plu}`" if plu else ""
+        bd = _extract_stock_breakdown(it, wh_names)
+        bd_s = f" _({bd})_" if bd and "," in bd else ""
+        lines.append(f"*{num}.* *{_esc(name)}*\n   📊 {stock:g} {unit}{bd_s}{plu_s}")
+        edit_btns.append(InlineKeyboardButton(f"✏️ {num}", callback_data=f"pedit_idx:{global_idx}"))
+
+    lines.append("\n👇 _Tahrirlash uchun mahsulot raqamini bosing:_")
+    kb = [edit_btns[i : i + 4] for i in range(0, len(edit_btns), 4)]
+
+    nav = []
+    if page > 0:
+        nav.append(InlineKeyboardButton("⬅️ Oldingi", callback_data=f"browse_page:{page-1}"))
+    if page < total_pages - 1:
+        nav.append(InlineKeyboardButton("Keyingi ➡️", callback_data=f"browse_page:{page+1}"))
+    if nav:
+        kb.append(nav)
+
+    text = "\n".join(lines)
+    if len(text) > 3900:
+        text = text[:3850] + "..."
+    if edit:
+        await target_msg.edit_text(text, parse_mode="Markdown", reply_markup=InlineKeyboardMarkup(kb))
+    else:
+        await target_msg.reply_text(text, parse_mode="Markdown", reply_markup=InlineKeyboardMarkup(kb))
+
+async def _show_product_edit_card(target_msg, ctx: ContextTypes.DEFAULT_TYPE, product_id: str, edit: bool = True):
+    """Bitta mahsulotning to'liq kartasi va tahrirlash tugmalari."""
+    prod = (await _get(f"/product/get-by-id/{product_id}")).get("data") or {}
+    if not prod:
+        txt = "❌ Mahsulot topilmadi."
+        await (target_msg.edit_text(txt) if edit else target_msg.reply_text(txt))
+        return
+
+    _update_cached_product(prod)
+    browse_items = (ctx.user_data.get("browse_state") or {}).get("items") or []
+    for bi, bp in enumerate(browse_items):
+        if (bp.get("_id") or bp.get("id")) == product_id:
+            browse_items[bi] = prod
+            break
+    name = prod.get("name", "")
+    stock = _extract_stock(prod)
+    unit = _extract_unit_name(prod)
+    plu = _extract_plu(prod) or "yo'q"
+    barcode = prod.get("barcode") or "yo'q"
+    wh_names = await get_warehouses_map()
+    bd = _extract_stock_breakdown(prod, wh_names)
+    cost, sell = await get_product_prices(product_id)
+
+    cat_name = "yo'q"
+    if prod.get("category_id"):
+        for c in await get_categories():
+            if (c.get("_id") or c.get("id")) == prod.get("category_id"):
+                cat_name = c.get("name", "")
+                break
+
+    ctx.user_data["last_product"] = {
+        "id": product_id, "name": name, "stock": stock,
+        "unit": unit, "cost": cost, "sell": sell, "plu": plu if plu != "yo'q" else "",
+    }
+    ctx.user_data["editing_product_id"] = product_id
+
+    bd_line = f"   🏢 Omborlar: _{_esc(bd)}_\n" if bd else ""
+    text = (
+        f"✏️ *Mahsulotni tahrirlash:*\n\n"
+        f"📦 Nomi: *{_esc(name)}*\n"
+        f"📊 Umumiy ombor: *{stock:g} {unit}*\n"
+        f"{bd_line}"
+        f"🔢 PLU: `{plu}`\n"
+        f"🔖 Shtrix-kod: `{barcode}`\n"
+        f"📂 Kategoriya: _{_esc(cat_name)}_\n"
+        f"💰 Kelish: *{_fmt(cost)} so'm* | 🏷 Sotish: *{_fmt(sell)} so'm*"
+    )
+
+    kb = [
+        [
+            InlineKeyboardButton("✏️ Nomini o'zgartirish", callback_data="pedit_act:name"),
+            InlineKeyboardButton("🔢 PLU o'zgartirish", callback_data="pedit_act:plu"),
+        ],
+        [
+            InlineKeyboardButton("🔖 Shtrix-kod", callback_data="pedit_act:barcode"),
+            InlineKeyboardButton("📂 Kategoriya", callback_data="pedit_act:cat"),
+        ],
+    ]
+    if ctx.user_data.get("browse_state"):
+        kb.append([InlineKeyboardButton("⬅️ Ro'yxatga qaytish", callback_data="browse_back")])
+
+    if edit:
+        await target_msg.edit_text(text, parse_mode="Markdown", reply_markup=InlineKeyboardMarkup(kb))
+    else:
+        await target_msg.reply_text(text, parse_mode="Markdown", reply_markup=InlineKeyboardMarkup(kb))
+
 async def _reply_stock_check(message, ctx: ContextTypes.DEFAULT_TYPE, query: str):
-    """Bito.uz omboridan mahsulot qoldig'ini tekshirib javob qaytarish."""
-    wait_msg = await message.reply_text("🔎 Ombordan tekshirilmoqda...")
-    items = await search_products(query, limit=5)
-    if not items and _to_latin(query) != query:
-        items = await search_products(_to_latin(query), limit=5)
+    """Umumiy ombor bo'yicha mahsulot qoldig'i va narxini tekshirish + tahrirlash tugmalari."""
+    wait_msg = await message.reply_text("🔎 Umumiy ombordan qidirilmoqda...")
+    items = await search_products(query, limit=12)
     if not items and query.isdigit():
         one = await find_by_barcode(query)
         if one:
@@ -1426,24 +1889,34 @@ async def _reply_stock_check(message, ctx: ContextTypes.DEFAULT_TYPE, query: str
 
     if not items:
         await wait_msg.edit_text(
-            f"😕 Omborda *{_esc(query)}* nomli mahsulot topilmadi.\n\n"
+            f"😕 Umumiy omborda *{_esc(query)}* nomli mahsulot topilmadi.\n\n"
             "Yangi mahsulot qo'shish uchun /add ni bosing.",
             parse_mode="Markdown",
         )
         return
 
-    lines = [f"📦 *Ombordagi qoldiq («{_esc(query)}»):*\n"]
+    ctx.user_data["browse_state"] = {
+        "title": f"📦 *Qidiruv («{_esc(query)}»)*",
+        "items": items,
+        "page":  0,
+    }
+
+    wh_names = await get_warehouses_map()
+    lines = [f"📦 *Umumiy ombor qoldig'i («{_esc(query)}»):*\n"]
     top_prod = None
-    for i, it in enumerate(items, 1):
+    edit_btns = []
+    for i, it in enumerate(items[:8], 1):
         pid   = it.get("_id") or it.get("id")
         name  = it.get("name", "")
         stock = _extract_stock(it)
         unit  = _extract_unit_name(it)
         plu   = _extract_plu(it)
+        bd    = _extract_stock_breakdown(it, wh_names)
         cost, sell = await get_product_prices(pid)
         if i == 1:
             top_prod = {"id": pid, "name": name, "stock": stock, "unit": unit, "cost": cost, "sell": sell, "plu": plu}
         plu_str = f"   🔢 PLU: *{plu}*\n" if plu else ""
+        bd_str = f" _({bd})_" if bd and "," in bd else ""
         markup_str = ""
         if cost > 0 and sell > 0:
             diff = sell - cost
@@ -1451,23 +1924,28 @@ async def _reply_stock_check(message, ctx: ContextTypes.DEFAULT_TYPE, query: str
             markup_str = f"   📈 Ustama: +{_fmt(diff)} so'm (+{pct:.1f}%)\n"
         lines.append(
             f"{i}. *{_esc(name)}*\n"
-            f"   📊 Qoldiq: *{stock:g} {unit}*\n"
+            f"   📊 Umumiy qoldiq: *{stock:g} {unit}*{bd_str}\n"
             f"{plu_str}"
             f"   💰 Kelish narxi: *{_fmt(cost)} so'm*\n"
             f"   🏷 Sotish narxi: *{_fmt(sell)} so'm*\n"
             f"{markup_str}"
         )
+        edit_btns.append(InlineKeyboardButton(f"✏️ {i}", callback_data=f"pedit_idx:{i-1}"))
 
     if top_prod:
         ctx.user_data["last_product"] = top_prod
-        lines.append(f"💡 _Qo'shish uchun yozishingiz mumkin: masalan «shunga 10 ta qosh»_")
+        lines.append("💡 _Qo'shish: «shunga 10 ta qosh» | Tahrirlash: raqamni bosing_")
 
-    await wait_msg.edit_text("\n".join(lines), parse_mode="Markdown")
+    kb = [edit_btns[j : j + 4] for j in range(0, len(edit_btns), 4)]
+    if len(items) > 8:
+        kb.append([InlineKeyboardButton(f"📋 Barchasini ko'rish ({len(items)} ta)", callback_data="browse_page:0")])
+
+    await wait_msg.edit_text("\n".join(lines), parse_mode="Markdown", reply_markup=InlineKeyboardMarkup(kb))
 
 async def _reply_plu_check(message, ctx: ContextTypes.DEFAULT_TYPE, query: str = ""):
-    """Bito.uz dan mahsulot PLU raqamlarini chiqarib berish."""
-    wait_msg = await message.reply_text("🔎 PLU raqamlari tekshirilmoqda...")
-    items = await find_plu_products(query, limit=40)
+    """Mahsulot PLU raqamlarini filtrlash va tahrirlash tugmalari bilan chiqarish."""
+    wait_msg = await message.reply_text("🔎 PLU raqamlari yuklanmoqda...")
+    items = await find_plu_products(query, limit=200)
     if not items:
         await wait_msg.edit_text(
             f"😕 *{_esc(query or 'Mahsulotlar')}* bo'yicha PLU raqami topilmadi.",
@@ -1475,30 +1953,21 @@ async def _reply_plu_check(message, ctx: ContextTypes.DEFAULT_TYPE, query: str =
         )
         return
 
-    title = f"🔢 *PLU raqamlari («{_esc(query)}»):*\n" if query else f"🔢 *PLU raqamli mahsulotlar ({len(items)} ta):*\n"
-    lines = [title]
-    first_prod = None
-    for i, it in enumerate(items[:35], 1):
-        pid   = it.get("_id") or it.get("id")
-        name  = it.get("name", "")
-        plu   = _extract_plu(it)
-        stock = _extract_stock(it)
-        unit  = _extract_unit_name(it)
-        if i == 1:
-            cost, sell = await get_product_prices(pid)
-            first_prod = {"id": pid, "name": name, "stock": stock, "unit": unit, "cost": cost, "sell": sell, "plu": plu}
-        if plu:
-            lines.append(f"{i}. *{_esc(name)}* → PLU: `{plu}` _({stock:g} {unit})_")
-        else:
-            lines.append(f"{i}. *{_esc(name)}* → PLU kiritilmagan _({stock:g} {unit})_")
+    first_it = items[0]
+    fid = first_it.get("_id") or first_it.get("id")
+    cost, sell = await get_product_prices(fid)
+    ctx.user_data["last_product"] = {
+        "id": fid, "name": first_it.get("name", ""), "stock": _extract_stock(first_it),
+        "unit": _extract_unit_name(first_it), "cost": cost, "sell": sell, "plu": _extract_plu(first_it),
+    }
 
-    if first_prod:
-        ctx.user_data["last_product"] = first_prod
-
-    text = "\n".join(lines)
-    if len(text) > 3900:
-        text = text[:3850] + "\n..."
-    await wait_msg.edit_text(text, parse_mode="Markdown")
+    title = f"🔢 *PLU filtri («{_esc(query)}»)*" if query else "🔢 *PLU raqamli mahsulotlar*"
+    ctx.user_data["browse_state"] = {
+        "title": title,
+        "items": items,
+        "page":  0,
+    }
+    await _render_product_browser(wait_msg, ctx, page=0, edit=True)
 
 def _local_chat_fallback(text: str) -> Optional[dict]:
     """Agar AI vaqtincha band bo'lsa oddiy buyruqlarni mahalliy tahlil qilish."""
@@ -1655,6 +2124,51 @@ async def _handle_chatbot(update: Update, ctx: ContextTypes.DEFAULT_TYPE, text: 
         history.append(f"Bot: asked confirm rename supplier {old_name} -> {new_name}")
         return
 
+    if action == "filter_category":
+        cq = (intent.get("query") or "").strip()
+        if not cq:
+            await _send_categories_picker(update.message, page=0, edit=False)
+            return
+        cats = await get_categories()
+        cat = match_category(cq, cats)
+        if not cat:
+            await update.message.reply_text(f"😕 *{_esc(cq)}* kategoriyasi topilmadi.", parse_mode="Markdown")
+            await _send_categories_picker(update.message, page=0, edit=False)
+            return
+        cid = cat.get("_id") or cat.get("id")
+        wait_m = await update.message.reply_text(f"🔎 *{_esc(cat.get('name',''))}* yuklanmoqda...", parse_mode="Markdown")
+        items = await get_products_by_category(cid, limit=200)
+        ctx.user_data["browse_state"] = {
+            "title": f"📂 *{_esc(cat.get('name',''))}*",
+            "items": items,
+            "page":  0,
+        }
+        await _render_product_browser(wait_m, ctx, page=0, edit=True)
+        return
+
+    if action == "filter_supplier":
+        sq = (intent.get("query") or "").strip()
+        if not sq:
+            await _send_suppliers_picker(update.message, page=0, edit=False)
+            return
+        all_sups = await get_suppliers()
+        matched = _match_supplier_by_query(sq, all_sups)
+        if not matched:
+            await update.message.reply_text(f"😕 *{_esc(sq)}* taminotchisi topilmadi.", parse_mode="Markdown")
+            await _send_suppliers_picker(update.message, page=0, edit=False)
+            return
+        sid = matched.get("_id") or matched.get("id")
+        sname = matched.get("name", "")
+        wait_m = await update.message.reply_text(f"🔎 *{_esc(sname)}* mahsulotlari qidirilmoqda...", parse_mode="Markdown")
+        items = await get_products_by_supplier(sid, limit=200)
+        ctx.user_data["browse_state"] = {
+            "title": f"🏭 *{_esc(sname)}*",
+            "items": items,
+            "page":  0,
+        }
+        await _render_product_browser(wait_m, ctx, page=0, edit=True)
+        return
+
     if action == "check_plu":
         query = (intent.get("query") or "").strip()
         await _reply_plu_check(update.message, ctx, query)
@@ -1782,26 +2296,39 @@ async def _handle_chatbot(update: Update, ctx: ContextTypes.DEFAULT_TYPE, text: 
 
     reply_txt = intent.get("text") or "Tushundim. Ombordan so'rash uchun masalan «non nechta bor» deb yozing."
     history.append(f"Bot: {reply_txt}")
-    await update.message.reply_text(reply_txt, reply_markup=MAIN_MENU_KB)
+    await update.message.reply_text(reply_txt)
 
 async def on_text(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
     if not await _allowed(update): return
     uid = update.effective_user.id
     text = update.message.text.strip()
 
-    # Doimiy menyu tugmalari
-    if text == BTN_STOCK:
-        await cmd_stock(update, ctx); return
-    if text == BTN_PLU:
-        await cmd_plu(update, ctx); return
-    if text == BTN_SUPPLIERS:
-        await cmd_suppliers(update, ctx); return
-    if text == BTN_CATEGORIES:
-        await cmd_categories(update, ctx); return
-    if text == BTN_STATUS:
-        await cmd_status(update, ctx); return
-    if text == BTN_HELP:
-        await cmd_help(update, ctx); return
+    # Mahsulot kartasidan tahrirlash kutilmoqdami?
+    pedit = ctx.user_data.get("waiting_product_edit")
+    if pedit:
+        pid = pedit["pid"]
+        field = pedit["field"]
+        ctx.user_data.pop("waiting_product_edit", None)
+        wait_m = await update.message.reply_text("⏳ Bito.uz da yangilanmoqda...")
+        try:
+            if field == "name":
+                if len(_to_latin(text)) < 3:
+                    await wait_m.edit_text("❌ Nom kamida 3 ta harf bo'lishi kerak.")
+                    return
+                await update_product(pid, new_name=text)
+            elif field == "plu":
+                _, plu_saved, _ = await update_product(pid, new_plu=text)
+                if not plu_saved:
+                    await wait_m.edit_text(
+                        "⚠️ Bito Integration API v2 mavjud mahsulot PLU maydonini yangilashga ruxsat bermadi — PLU ni Bito.uz saytidan kiriting."
+                    )
+                    return
+            elif field == "barcode":
+                await update_product(pid, new_barcode=text)
+            await _show_product_edit_card(wait_m, ctx, pid, edit=True)
+        except Exception as e:
+            await wait_m.edit_text(f"❌ Xato yuz berdi:\n{e}")
+        return
 
     # Taminotchi raqami yoki nomi kiritilmoqdami?
     sup_wait = ctx.user_data.get("waiting_supplier_choice")
@@ -2028,8 +2555,12 @@ async def _prompt_add_selling_price(target, purchase_price: float, edit: bool = 
 async def add_start(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
     if not await _allowed(update):
         return ConversationHandler.END
+    msg_target = update.callback_query.message if update.callback_query else update.message
+    if update.callback_query:
+        await update.callback_query.answer()
+
     if not all([ORG_ID, WAREHOUSE_ID, CURRENCY_ID, RESPONSIBLE_ID]):
-        await update.message.reply_text(
+        await msg_target.reply_text(
             "⚠️ Avval `/setup` buyrug'ini yozing va IDlarni `.env` ga kiriting.",
             parse_mode="Markdown",
         )
@@ -2038,6 +2569,7 @@ async def add_start(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
     uid = update.effective_user.id
     ctx.user_data.pop("waiting_supplier_choice", None)
     ctx.user_data.pop("waiting_discount", None)
+    ctx.user_data.pop("waiting_product_edit", None)
     sessions[uid] = {
         "products":      [],
         "supplier_id":   "",
@@ -2049,7 +2581,7 @@ async def add_start(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
         "total_sum":     0.0,
     }
     ctx.user_data["draft_item"] = {}
-    return await _prompt_add_name(update.message, edit=False)
+    return await _prompt_add_name(msg_target, edit=False)
 
 async def add_name(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
     raw_query = update.message.text.strip()
@@ -2098,15 +2630,16 @@ async def add_match_choice(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
     if q.data == "add_use_found":
         found = ctx.user_data.get("found_product", {})
         draft = ctx.user_data["draft_item"]
-        draft["bito_id"]    = found.get("_id") or found.get("id")
-        draft["bito_name"]  = found.get("name", draft["ai_name"])
-        draft["bito_stock"] = _extract_stock(found)
-        draft["bito_unit"]  = _extract_unit_name(found)
-        draft["ai_name"]    = draft["bito_name"]
-        draft["ai_barcode"] = found.get("barcode", "")
-        draft["ai_unit"]    = draft["bito_unit"]
-        draft["is_new"]     = False
-        draft["unit_id"]    = (found.get("measure") or {}).get("_id") or found.get("measure_id")
+        draft["bito_id"]           = found.get("_id") or found.get("id")
+        draft["bito_name"]         = found.get("name", draft["ai_name"])
+        draft["bito_stock"]        = _extract_stock(found)
+        draft["bito_unit"]         = _extract_unit_name(found)
+        draft["bito_supplier_ids"] = found.get("supplier_ids", [])
+        draft["ai_name"]           = draft["bito_name"]
+        draft["ai_barcode"]        = found.get("barcode", "")
+        draft["ai_unit"]           = draft["bito_unit"]
+        draft["is_new"]            = False
+        draft["unit_id"]           = (found.get("measure") or {}).get("_id") or found.get("measure_id")
         return await _prompt_add_qty(q.message, draft, edit=True)
 
     return await _ask_add_unit(q.message, ctx, edit=True)
@@ -2350,21 +2883,22 @@ async def add_cancel(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
     uid = update.effective_user.id
     sessions.pop(uid, None)
     ctx.user_data.pop("draft_item", None)
-    await update.message.reply_text("❌ Qo'lda kiritish bekor qilindi.", reply_markup=MAIN_MENU_KB)
+    await update.message.reply_text("❌ Qo'lda kiritish bekor qilindi.")
     return ConversationHandler.END
 
 # ═══════════════════════════ MAIN & MENU ═══════════════════════════
 
 async def post_init(app: Application):
-    """Telegramning doimiy '/' menyusiga barcha buyruqlarni qo'shish."""
+    """Telegramning '/' menyusiga buyruqlarni qo'shish."""
     commands = [
-        BotCommand("start",      "Bosh sahifa va menyu"),
+        BotCommand("start",      "Bosh sahifa"),
+        BotCommand("menu",       "Tezkor tugmalar menyusi"),
         BotCommand("add",        "Qo'lda mahsulot va taminot qo'shish"),
-        BotCommand("stock",      "Ombordagi qoldiq va narxni tekshirish"),
+        BotCommand("stock",      "Umumiy ombor qoldig'i va narxi"),
         BotCommand("price",      "Kelish va sotish narxini ko'rish"),
-        BotCommand("plu",        "Mahsulot PLU raqamlarini ko'rish"),
-        BotCommand("suppliers",  "Taminotchilar ro'yxati"),
-        BotCommand("categories", "Kategoriyalar ro'yxati"),
+        BotCommand("plu",        "PLU raqamlarini filtrlash va tahrirlash"),
+        BotCommand("categories", "Kategoriya bo'yicha filtrlash"),
+        BotCommand("suppliers",  "Taminotchi bo'yicha filtrlash"),
         BotCommand("status",     "Bito.uz ulanish holati"),
         BotCommand("setup",      "Tashkilot va ombor IDlari"),
         BotCommand("help",       "Yordam va misollar"),
@@ -2407,7 +2941,7 @@ def main():
     add_conv = ConversationHandler(
         entry_points=[
             CommandHandler("add", add_start),
-            MessageHandler(filters.Regex(f"^{BTN_ADD}$"), add_start),
+            CallbackQueryHandler(add_start, pattern="^menu_add$"),
         ],
         states={
             ADD_NAME:           [MessageHandler(filters.TEXT & ~filters.COMMAND, add_name)],
@@ -2439,6 +2973,7 @@ def main():
 
     app.add_handler(add_conv)
     app.add_handler(CommandHandler("start",      cmd_start))
+    app.add_handler(CommandHandler("menu",       cmd_menu))
     app.add_handler(CommandHandler("help",       cmd_help))
     app.add_handler(CommandHandler("status",     cmd_status))
     app.add_handler(CommandHandler("setup",      cmd_setup))
