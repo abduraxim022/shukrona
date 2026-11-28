@@ -1017,12 +1017,32 @@ async def cmd_menu(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
 
 async def cmd_help(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
     await update.message.reply_text(
-        "🤖 *Bot imkoniyatlari:*\n\n"
-        "1️⃣ *Faktura va Shtrix-kod rasmi* — faktura rasmini yuborsangiz taminotga tayyorlaydi, bitta mahsulot/shtrix-kod rasmini yuborsangiz qoldiq va narxini chiqaradi.\n"
-        "2️⃣ *Qo'lda kiritish* (`/add`) — yaqin taminotchilar bilan bosqichma-bosqich forma.\n"
-        "3️⃣ *Filtrlash & Tahrirlash* — `/categories`, `/suppliers`, `/plu`, `/stock` orqali barcha mahsulotlarni filtrlab, `[✏️ N]` tugmasi bilan tahrirlang.\n"
-        "4️⃣ *Yangi yaratish* — `/newsupplier <nom>` va `/newcategory <nom>` (yoki chatda «yangi taminotchi qosh ...»).\n"
-        "5️⃣ *AI Chatbot* — qoldiq, narx, PLU so'rash, omborga qo'shish, nom/PLU/taminotchi o'zgartirish.",
+        "🤖 *Bito.uz Ombor & Taminot Boti — To'liq Qo'llanma*\n\n"
+        "1️⃣ *📸 Rasm yuborish (Faktura & Shtrix-kod)*\n"
+        "   • *Faktura rasmi* — AI lotinchaga o'giradi, dona/kg va narxlarni o'qib taminotga tayyorlaydi.\n"
+        "   • *Shtrix-kod / mahsulot rasmi* — kodni o'qib, umumiy ombordagi qoldiq, narx va PLU sini chiqaradi.\n\n"
+        "2️⃣ *🔍 Qidirish & Filtrlash* _(katta/kichik harf va o/o' farqi yo'q)_\n"
+        "   • `/stock <nom>` yoki _«non nechta bor»_, _«baranki narxi»_ — barcha omborlar qoldig'i va narxi.\n"
+        "   • `/plu [nom/kod]` — PLU raqamlarini filtrlash.\n"
+        "   • _«eng oxirgi qoshilgan plular»_ / _«oxirgi 10 ta plu»_ — eng yangi PLU kodlar.\n"
+        "   • `/categories` — kategoriya bo'yicha filtrlash.\n"
+        "   • `/suppliers` — taminotchi bo'yicha filtrlash.\n\n"
+        "3️⃣ *✏️ Tahrirlash & Kategoriyaga ko'chirish*\n"
+        "   • Ro'yxat ostidagi `[✏️ 1]` tugmasi orqali nom, PLU, shtrix-kod va kategoriyani tahrirlang.\n"
+        "   • _«chupa chups nomini Chupa XL ga ozgartir»_\n"
+        "   • _«olma plu sini 450 ga ozgartir»_\n"
+        "   • _«taminotchi retro ni Retro Market ga ozgartir»_\n"
+        "   • _«andalus kolbasa ni kolbasa kategoriyasiga qosh»_ _(kategoriya yo'q bo'lsa o'zi yaratib o'tkazadi)_\n\n"
+        "4️⃣ *➕ Omborga qo'shish & Qo'lda kiritish*\n"
+        "   • `/add` — bosqichma-bosqich qo'shish (yaqin taminotchilar va avtomatik <=6 xonali SKU bilan).\n"
+        "   • Chatda: _«shunga 10 ta qosh»_ yoki _«retro chupa chups 15 dona keldi 2200 dan»_.\n\n"
+        "5️⃣ *🏭 Yangi taminotchi va kategoriya yaratish*\n"
+        "   • `/newsupplier <nom> [telefon]` yoki _«yangi taminotchi qosh Novvoy Toshkent»_\n"
+        "   • `/newcategory <nom>` yoki _«yangi kategoriya qosh Ichimliklar»_\n\n"
+        "6️⃣ *⚙️ Boshqa buyruqlar*\n"
+        "   • `/menu` — tezkor tugmalar menyusi\n"
+        "   • `/status` — ulanish, default tashkilot va ombor holati\n"
+        "   • `/setup` — tashkilot, ombor va xodim IDlari",
         parse_mode="Markdown",
         reply_markup=ReplyKeyboardRemove(),
     )
