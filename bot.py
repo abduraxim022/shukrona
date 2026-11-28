@@ -26,6 +26,7 @@ from telegram import (
     InlineKeyboardMarkup,
     ReplyKeyboardRemove,
     BotCommand,
+    BotCommandScopeChat,
 )
 from telegram.ext import (
     Application,
@@ -997,10 +998,12 @@ async def _allowed(update: Update) -> bool:
         return True
     uid = update.effective_user.id if update.effective_user else None
     if uid not in ALLOWED_USERS:
+        # Begona foydalanuvchiga umuman javob ham, xabar ham chiqarmaslik
         if update.callback_query:
-            await update.callback_query.answer("❌ Sizga ruxsat yo'q.", show_alert=True)
-        elif update.message:
-            await update.message.reply_text("❌ Sizga ruxsat yo'q.")
+            try:
+                await update.callback_query.answer()
+            except Exception:
+                pass
         return False
     return True
 
@@ -1058,6 +1061,7 @@ async def cmd_menu(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
     await update.message.reply_text("⚡ *Tezkor bo'limlar:*", parse_mode="Markdown", reply_markup=_start_inline_menu())
 
 async def cmd_myid(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
+    if not await _allowed(update): return
     uid = update.effective_user.id if update.effective_user else 0
     await update.message.reply_text(f"🆔 Sizning Telegram ID ingiz: `{uid}`", parse_mode="Markdown")
 
@@ -3738,7 +3742,15 @@ async def post_init(app: Application):
         BotCommand("setup",      "Tashkilot va ombor IDlari"),
         BotCommand("help",       "Yordam va misollar"),
     ]
-    await app.bot.set_my_commands(commands)
+    if ALLOWED_USERS:
+        await app.bot.set_my_commands([])
+        for uid in ALLOWED_USERS:
+            try:
+                await app.bot.set_my_commands(commands, scope=BotCommandScopeChat(chat_id=uid))
+            except Exception as e:
+                logger.warning(f"Menu scope {uid} xato: {e}")
+    else:
+        await app.bot.set_my_commands(commands)
     logger.info("📋 Telegram menyu buyruqlari o'rnatildi!")
 
 def _start_health_server():
