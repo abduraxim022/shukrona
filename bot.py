@@ -531,7 +531,6 @@ async def create_product(
     plu: str = "",
     is_weight: bool = False,
 ) -> dict:
-    sku = await get_next_sku()
     pids = await get_price_ids()
     prices_arr = []
     if pids.get("tannarx"):
@@ -551,7 +550,6 @@ async def create_product(
     payload = {
         "name": clean_name,
         "measure_id": unit_id,
-        "sku": sku,
         "barcode": barcode or "",
         "barcodes": [{"barcode": barcode, "is_active": True}] if barcode else [],
         "is_product": True,
@@ -566,7 +564,13 @@ async def create_product(
         plu_val = int(plu) if str(plu).strip().isdigit() else str(plu).strip()
         payload["custom_fields"] = [{"_id": PLU_FIELD_ID, "value": plu_val}]
 
-    return (await _post("/product/create", payload)).get("data", {})
+    try:
+        return (await _post("/product/create", payload)).get("data", {})
+    except RuntimeError as e:
+        if "sku" in str(e).lower():
+            payload["sku"] = await get_next_sku()
+            return (await _post("/product/create", payload)).get("data", {})
+        raise
 
 async def update_product(
     product_id: str,
@@ -2002,6 +2006,7 @@ async def on_button(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
     if q.data == "cancel":
         ctx.user_data.pop("waiting_discount", None)
         ctx.user_data.pop("waiting_supplier_choice", None)
+        ctx.user_data.pop("inv_wizard", None)
         sessions.pop(uid, None)
         await q.edit_message_text("❌ Bekor qilindi.")
         return
@@ -2040,13 +2045,88 @@ async def on_button(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
         )
         return
 
+    if q.data.startswith("inv_sell:"):
+        wiz = ctx.user_data.get("inv_wizard")
+        sess = sessions.get(uid)
+        if not wiz or not sess:
+            await q.edit_message_text("❌ Sessiya topilmadi.")
+            return
+        idx = wiz["idx"]
+        val = q.data.split(":", 1)[1]
+        if val != "keep":
+            sess["products"][idx]["ai_selling_price"] = float(val)
+        await _wizard_ask_barcode(q.message, ctx, uid, idx, edit=True)
+        return
+
+    if q.data.startswith("inv_bc:"):
+        wiz = ctx.user_data.get("inv_wizard")
+        sess = sessions.get(uid)
+        if not wiz or not sess:
+            await q.edit_message_text("❌ Sessiya topilmadi.")
+            return
+        idx = wiz["idx"]
+        val = q.data.split(":", 1)[1]
+        if val == "skip":
+            sess["products"][idx]["ai_barcode"] = ""
+        await _wizard_ask_category(q.message, ctx, uid, idx, edit=True)
+        return
+
+    if q.data.startswith("inv_cat:"):
+        wiz = ctx.user_data.get("inv_wizard")
+        sess = sessions.get(uid)
+        if not wiz or not sess:
+            await q.edit_message_text("❌ Sessiya topilmadi.")
+            return
+        idx = wiz["idx"]
+        p = sess["products"][idx]
+        val = q.data.split(":", 1)[1]
+        if val == "none":
+            p["category_id"] = None
+            p["category_name"] = ""
+        elif val != "keep":
+            p["category_id"] = val
+            cats = await get_categories()
+            p["category_name"] = next((c.get("name", "") for c in cats if (c.get("_id") or c.get("id")) == val), "")
+        await _wizard_finish_item(q.message, ctx, uid, idx, edit=True)
+        return
+
+    if q.data == "inv_skip_item":
+        wiz = ctx.user_data.get("inv_wizard")
+        sess = sessions.get(uid)
+        if not wiz or not sess:
+            await q.edit_message_text("❌ Sessiya topilmadi.")
+            return
+        idx = wiz["idx"]
+        sess["products"][idx]["skip_create"] = True
+        await _wizard_finish_item(q.message, ctx, uid, idx, edit=True)
+        return
+
     if q.data == "confirm":
         sess = sessions.get(uid)
         if not sess:
             await q.edit_message_text("❌ Sessiya topilmadi. Rasmni qayta yuboring.")
             return
 
-        await q.edit_message_text("⏳ Bito.uz ga kiritilmoqda...")
+        next_idx = _next_unreviewed_new_idx(sess)
+        if next_idx is not None:
+            await _wizard_ask_sell(q.message, ctx, uid, next_idx, edit=True)
+            return
+
+        await _execute_invoice_confirm(q.message, ctx, uid, edit=True)
+        return
+
+async def _execute_invoice_confirm(target_msg, ctx: ContextTypes.DEFAULT_TYPE, uid: int, edit: bool = True):
+        sess = sessions.get(uid)
+        if not sess:
+            txt = "❌ Sessiya topilmadi. Rasmni qayta yuboring."
+            await (target_msg.edit_text(txt) if edit else target_msg.reply_text(txt))
+            return
+
+        status_msg = await (
+            target_msg.edit_text("⏳ Bito.uz ga kiritilmoqda...")
+            if edit else
+            target_msg.reply_text("⏳ Bito.uz ga kiritilmoqda...")
+        )
         products     = sess["products"]
         supplier_id  = sess.get("supplier_id", "")
         discount     = sess.get("discount", 0.0)
@@ -2054,7 +2134,7 @@ async def on_button(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
         new_ok, new_fail = [], []
 
         for p in products:
-            if p["is_new"]:
+            if p["is_new"] and not p.get("skip_create"):
                 try:
                     created = await create_product(
                         name           = p["ai_name"],
@@ -2080,7 +2160,7 @@ async def on_button(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
                     new_fail.append(f"{p['ai_name']} ({str(e)[:40]})")
 
         for p in products:
-            if p.get("bito_id"):
+            if p.get("bito_id") and not p.get("skip_create"):
                 supply_items.append({
                     "product_id":    p["bito_id"],
                     "amount":        p["ai_qty"],
@@ -2101,7 +2181,7 @@ async def on_button(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
             except Exception as e:
                 supply_error = str(e)
 
-        total = sum(p["ai_total"] for p in products)
+        total = sum(p["ai_total"] for p in products if not p.get("skip_create"))
         lines = ["🎉 *Natija:*\n"]
         if new_ok:
             lines.append(f"🆕 Yangi qo'shildi ({len(new_ok)} ta):")
@@ -2128,8 +2208,114 @@ async def on_button(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
         elif supply_error:
             lines.append(f"\n⚠️ Taminot yaratilmadi:\n{supply_error[:200]}")
 
+        ctx.user_data.pop("inv_wizard", None)
         sessions.pop(uid, None)
-        await q.edit_message_text("\n".join(lines), parse_mode="Markdown")
+        await status_msg.edit_text("\n".join(lines), parse_mode="Markdown")
+
+def _next_unreviewed_new_idx(sess: dict) -> Optional[int]:
+    for idx, p in enumerate(sess.get("products", [])):
+        if p.get("is_new") and not p.get("wizard_done"):
+            return idx
+    return None
+
+def _new_items_progress(sess: dict, idx: int) -> tuple[int, int]:
+    new_idxs = [i for i, p in enumerate(sess.get("products", [])) if p.get("is_new")]
+    pos = new_idxs.index(idx) + 1 if idx in new_idxs else 1
+    return pos, len(new_idxs)
+
+async def _wizard_ask_sell(target_msg, ctx: ContextTypes.DEFAULT_TYPE, uid: int, idx: int, edit: bool = True):
+    sess = sessions[uid]
+    p = sess["products"][idx]
+    pos, total_new = _new_items_progress(sess, idx)
+    ctx.user_data["inv_wizard"] = {"idx": idx, "step": "sell"}
+
+    cost = float(p.get("ai_purchase_price") or 0)
+    cur_sell = float(p.get("ai_selling_price") or 0)
+    kb = []
+    if cur_sell > 0:
+        kb.append([InlineKeyboardButton(f"✅ Hozirgini saqlash ({_fmt(cur_sell)} so'm)", callback_data="inv_sell:keep")])
+    if cost > 0:
+        row = []
+        for pct in (15, 20, 25, 30):
+            s_val = round(cost * (1 + pct / 100), -2)
+            row.append(InlineKeyboardButton(f"+{pct}% ({_fmt(s_val)})", callback_data=f"inv_sell:{int(s_val)}"))
+        kb.append(row[:2])
+        kb.append(row[2:])
+    kb.append([
+        InlineKeyboardButton("⏭ Sotish narxisiz (0)", callback_data="inv_sell:0"),
+        InlineKeyboardButton("🚫 O'tkazib yuborish", callback_data="inv_skip_item"),
+    ])
+    kb.append([InlineKeyboardButton("❌ Bekor qilish", callback_data="cancel")])
+
+    txt = (
+        f"🆕 *Yangi mahsulot ({pos}/{total_new}):* *{_esc(p['ai_name'])}*\n"
+        f"📦 Miqdor: *{p['ai_qty']:g} {p['ai_unit']}* | 💰 Kelish: *{_fmt(cost)} so'm*\n"
+        f"🏷 Hozirgi sotish narxi: *{_fmt(cur_sell)} so'm*\n\n"
+        f"✍️ *Sotish narxini* yozing yoki tugmadan tanlang:"
+    )
+    if edit:
+        await target_msg.edit_text(txt, parse_mode="Markdown", reply_markup=InlineKeyboardMarkup(kb))
+    else:
+        await target_msg.reply_text(txt, parse_mode="Markdown", reply_markup=InlineKeyboardMarkup(kb))
+
+async def _wizard_ask_barcode(target_msg, ctx: ContextTypes.DEFAULT_TYPE, uid: int, idx: int, edit: bool = True):
+    sess = sessions[uid]
+    p = sess["products"][idx]
+    pos, total_new = _new_items_progress(sess, idx)
+    ctx.user_data["inv_wizard"] = {"idx": idx, "step": "barcode"}
+
+    cur_bc = (p.get("ai_barcode") or "").strip()
+    kb = []
+    if cur_bc:
+        kb.append([InlineKeyboardButton(f"✅ Hozirgini saqlash ({cur_bc})", callback_data="inv_bc:keep")])
+    kb.append([
+        InlineKeyboardButton("⏭ Shtrix-kodsiz", callback_data="inv_bc:skip"),
+        InlineKeyboardButton("🚫 Mahsulotni tashlab ketish", callback_data="inv_skip_item"),
+    ])
+    txt = (
+        f"🆕 *Yangi mahsulot ({pos}/{total_new}):* *{_esc(p['ai_name'])}*\n"
+        f"🏷 Sotish narxi: *{_fmt(p['ai_selling_price'])} so'm*\n\n"
+        f"🔖 *Shtrix-kodni yozing* (yoki tugmani bosing):"
+    )
+    if edit:
+        await target_msg.edit_text(txt, parse_mode="Markdown", reply_markup=InlineKeyboardMarkup(kb))
+    else:
+        await target_msg.reply_text(txt, parse_mode="Markdown", reply_markup=InlineKeyboardMarkup(kb))
+
+async def _wizard_ask_category(target_msg, ctx: ContextTypes.DEFAULT_TYPE, uid: int, idx: int, edit: bool = True):
+    sess = sessions[uid]
+    p = sess["products"][idx]
+    pos, total_new = _new_items_progress(sess, idx)
+    ctx.user_data["inv_wizard"] = {"idx": idx, "step": "category"}
+
+    cats = await get_categories()
+    kb = []
+    if p.get("category_id"):
+        kb.append([InlineKeyboardButton(f"✅ Tavsiya: {p.get('category_name','')[:28]}", callback_data="inv_cat:keep")])
+    for c in cats[:8]:
+        cid = c.get("_id") or c.get("id")
+        if cid == p.get("category_id"):
+            continue
+        kb.append([InlineKeyboardButton(f"📂 {c.get('name','')[:30]}", callback_data=f"inv_cat:{cid}")])
+    kb.append([InlineKeyboardButton("⏭ Kategoriyasiz", callback_data="inv_cat:none")])
+    txt = (
+        f"🆕 *Yangi mahsulot ({pos}/{total_new}):* *{_esc(p['ai_name'])}*\n"
+        f"📂 *Kategoriyani tanlang:*"
+    )
+    if edit:
+        await target_msg.edit_text(txt, parse_mode="Markdown", reply_markup=InlineKeyboardMarkup(kb))
+    else:
+        await target_msg.reply_text(txt, parse_mode="Markdown", reply_markup=InlineKeyboardMarkup(kb))
+
+async def _wizard_finish_item(target_msg, ctx: ContextTypes.DEFAULT_TYPE, uid: int, idx: int, edit: bool = True):
+    sess = sessions[uid]
+    sess["products"][idx]["wizard_done"] = True
+    ctx.user_data.pop("inv_wizard", None)
+    next_idx = _next_unreviewed_new_idx(sess)
+    if next_idx is not None:
+        await _wizard_ask_sell(target_msg, ctx, uid, next_idx, edit=edit)
+        return
+    await _execute_invoice_confirm(target_msg, ctx, uid, edit=edit)
 
 # ═══════════════════════════ CHATBOT & MATN ════════════════════════
 
@@ -2914,6 +3100,29 @@ async def on_text(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
         sess["supplier_name"] = sname
         await _show_products(update.message, uid, is_edit=False)
         return
+
+    # Fakturadagi yangi mahsulot uchun sotish narxi / shtrix-kod kutilyaptimi?
+    if ctx.user_data.get("inv_wizard"):
+        if uid not in sessions:
+            ctx.user_data.pop("inv_wizard", None)
+            return
+        wiz = ctx.user_data["inv_wizard"]
+        idx, step = wiz["idx"], wiz["step"]
+        sess = sessions[uid]
+        if step == "sell":
+            try:
+                val = float(text.replace(" ", "").replace(",", ""))
+                if val < 0:
+                    raise ValueError
+                sess["products"][idx]["ai_selling_price"] = val
+                await _wizard_ask_barcode(update.message, ctx, uid, idx, edit=False)
+            except ValueError:
+                await update.message.reply_text("❌ Noto'g'ri narx. Raqam yozing (masalan: `18000`):", parse_mode="Markdown")
+            return
+        if step == "barcode":
+            sess["products"][idx]["ai_barcode"] = text.strip()
+            await _wizard_ask_category(update.message, ctx, uid, idx, edit=False)
+            return
 
     # Chegirma kiritish kutilyaptimi?
     if ctx.user_data.get("waiting_discount"):
