@@ -979,8 +979,8 @@ FAQAT quyidagi JSON formatlaridan birini qaytaring:
 12) Agar foydalanuvchi mahsulotni (yoki mahsulotlarni) ma'lum bir kategoriyaga qo'shish, o'tkazish yoki ko'chirishni so'rasa ("andalus kolbasa ni kolbasa kategoriyasiga qosh", "shuni ichimliklar kategoriyasiga kochir", "kolbasa mahsulotlarini kolbasa kategoriyasiga otkaz"):
 {{"action": "move_category", "product_query": "mahsulot nomi (agar 'shuni', 'buni' desa bo'sh qoldiring)", "category_name": "kategoriya nomi"}}
 
-13) Agar foydalanuvchi barcha mahsulotlarning bosh harfini katta harfga o'zgartirishni so'rasa ("barcha mahsulotlarning bosh harfini katta qil", "kichik harf bilan boshlangan mahsulotlarni togirla", "hamma mahsulotlarni bosh harfini yangila"):
-{{"action": "capitalize_products"}}
+13) Agar foydalanuvchi mahsulotlarning bosh harfini katta harfga o'zgartirishni so'rasa ("barcha mahsulotlarning bosh harfini katta qil", "dudlangan maxsulotlardagi barchasini bosh harfi katta bolsin", "retro taminotchi mahsulotlari bosh harfini katta qil"):
+{{"action": "capitalize_products", "category_query": "kategoriya nomi agar aytilgan bo'lsa, aks holda bo'sh", "supplier_query": "taminotchi nomi agar aytilgan bo'lsa, aks holda bo'sh"}}
 
 14) Oddiy savol, salomlashish yoki tushuntirish bo'lsa:
 {{"action": "reply", "text": "O'zbek tilida qisqa va foydali javob"}}
@@ -1284,11 +1284,38 @@ async def cmd_newcategory(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
         return
     await _ask_create_category(update.message, ctx, name)
 
-async def _ask_capitalize_products(message, ctx: ContextTypes.DEFAULT_TYPE):
-    wait_m = await message.reply_text("🔎 Barcha mahsulotlar tekshirilmoqda...")
+async def _ask_capitalize_products(
+    message,
+    ctx: ContextTypes.DEFAULT_TYPE,
+    category_query: str = "",
+    supplier_query: str = "",
+):
+    wait_m = await message.reply_text("🔎 Mahsulotlar tekshirilmoqda...")
     global _products_cache_ts
     _products_cache_ts = 0.0
-    all_prods = await get_all_products_cached()
+
+    scope_label = "📦 *Barcha mahsulotlar* ichida"
+    if category_query:
+        cats = await get_categories()
+        cat = match_category(category_query, cats)
+        if not cat:
+            await wait_m.edit_text(f"😕 *{_esc(category_query)}* kategoriyasi topilmadi.", parse_mode="Markdown")
+            return
+        cid = cat.get("_id") or cat.get("id")
+        all_prods = await get_products_by_category(cid, limit=1000)
+        scope_label = f"📂 *{_esc(cat.get('name', ''))}* kategoriyasida"
+    elif supplier_query:
+        sups = await get_suppliers()
+        sup = _match_supplier_by_query(supplier_query, sups)
+        if not sup:
+            await wait_m.edit_text(f"😕 *{_esc(supplier_query)}* taminotchisi topilmadi.", parse_mode="Markdown")
+            return
+        sid = sup.get("_id") or sup.get("id")
+        all_prods = await get_products_by_supplier(sid, limit=1000)
+        scope_label = f"🏭 *{_esc(sup.get('name', ''))}* taminotchisida"
+    else:
+        all_prods = await get_all_products_cached()
+
     targets = []
     for p in all_prods:
         pid = p.get("_id") or p.get("id")
@@ -1298,7 +1325,7 @@ async def _ask_capitalize_products(message, ctx: ContextTypes.DEFAULT_TYPE):
             targets.append({"id": pid, "old": raw_name, "new": new_name})
 
     if not targets:
-        await wait_m.edit_text("✅ Barcha mahsulotlarning bosh harfi allaqachon katta harfda!")
+        await wait_m.edit_text(f"✅ {scope_label} barcha mahsulotlarning bosh harfi allaqachon katta harfda!", parse_mode="Markdown")
         return
 
     ctx.user_data["pending_chat_edit"] = {
@@ -1315,7 +1342,7 @@ async def _ask_capitalize_products(message, ctx: ContextTypes.DEFAULT_TYPE):
         [InlineKeyboardButton("❌ Bekor qilish", callback_data="chat_edit_cancel")],
     ])
     await wait_m.edit_text(
-        f"⚠️ *Bosh harfi kichik bo'lgan {len(targets)} ta mahsulot topildi:*\n\n"
+        f"⚠️ {scope_label} bosh harfi kichik bo'lgan *{len(targets)} ta* mahsulot topildi:\n\n"
         f"{preview}{more}\n\n"
         f"Barchasining bosh harfini katta harfga o'zgartiraymi?",
         parse_mode="Markdown",
@@ -2839,8 +2866,10 @@ async def _handle_chatbot(update: Update, ctx: ContextTypes.DEFAULT_TYPE, text: 
         return
 
     if action == "capitalize_products":
-        await _ask_capitalize_products(update.message, ctx)
-        history.append("Bot: asked confirm capitalize products")
+        cat_q = (intent.get("category_query") or "").strip()
+        sup_q = (intent.get("supplier_query") or "").strip()
+        await _ask_capitalize_products(update.message, ctx, category_query=cat_q, supplier_query=sup_q)
+        history.append(f"Bot: asked confirm capitalize products (cat={cat_q}, sup={sup_q})")
         return
 
     if action == "latest_plu":
