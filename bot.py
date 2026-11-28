@@ -138,6 +138,20 @@ async def _get(path: str) -> dict:
         r.raise_for_status()
         return r.json()
 
+async def _put(path: str, body: dict) -> dict:
+    async with httpx.AsyncClient(timeout=20) as c:
+        r = await c.put(f"{BITO_BASE}{path}", headers=H(), json=body)
+        if r.status_code >= 400:
+            logger.error(f"BITO PUT {path} -> {r.status_code}: {r.text}")
+            try:
+                err = r.json()
+                raise RuntimeError(f"Bito {r.status_code}: {err.get('message', '')} ({err.get('data', '')})")
+            except RuntimeError:
+                raise
+            except Exception:
+                r.raise_for_status()
+        return r.json()
+
 # ── Lookup funksiyalar ─────────────────────────────────────────────
 
 async def get_units() -> list:
@@ -388,6 +402,72 @@ async def create_product(
 
     return (await _post("/product/create", payload)).get("data", {})
 
+async def update_product(product_id: str, new_name: Optional[str] = None, new_plu: Optional[str] = None) -> tuple[dict, bool]:
+    """Mahsulot nomi yoki PLU kodini yangilash. Qaytaradi: (data, plu_saqlandimi)."""
+    cur = (await _get(f"/product/get-by-id/{product_id}")).get("data") or {}
+    if not cur:
+        raise RuntimeError("Mahsulot Bito.uz da topilmadi")
+
+    measure_id = (cur.get("measure") or {}).get("_id") or cur.get("measure_id") or ""
+    orgs = []
+    for o in cur.get("organizations") or []:
+        orgs.append({
+            "organization_id":       o.get("organization_id"),
+            "is_available":          bool(o.get("is_available", True)),
+            "is_available_for_sale": bool(o.get("is_available_for_sale", True)),
+            "max_stock":             o.get("max_stock", 0),
+            "yellow_line":           o.get("yellow_line", 0),
+            "red_line":              o.get("red_line", 0),
+            "standard":              o.get("standard", 0),
+        })
+
+    payload = {
+        "_id":             product_id,
+        "name":            _to_latin(new_name) if new_name else cur.get("name", ""),
+        "sku":             cur.get("sku", ""),
+        "measure_id":      measure_id,
+        "organizations":   orgs,
+        "is_semi_product": bool(cur.get("is_semi_product", False)),
+        "is_product":      bool(cur.get("is_product", True)),
+        "is_material":     bool(cur.get("is_material", False)),
+        "is_marked":       bool(cur.get("is_marked", False)),
+        "is_variant":      bool(cur.get("is_variant", False)),
+        "box_item":        cur.get("box_item", 0) or 0,
+        "barcode":         cur.get("barcode", "") or "",
+        "barcodes":        cur.get("barcodes", []) or [],
+        "supplier_ids":    cur.get("supplier_ids", []) or [],
+    }
+    if cur.get("category_id"):
+        payload["category_id"] = cur["category_id"]
+    if cur.get("warehouse_number"):
+        payload["warehouse_number"] = cur["warehouse_number"]
+
+    if new_plu is not None:
+        plu_val = int(new_plu) if str(new_plu).strip().isdigit() else str(new_plu).strip()
+        cfs = [dict(cf) for cf in (cur.get("custom_fields") or []) if cf.get("_id")]
+        found_cf = False
+        for cf in cfs:
+            if cf.get("_id") == PLU_FIELD_ID:
+                cf["value"] = plu_val
+                found_cf = True
+        if not found_cf:
+            cfs.append({"_id": PLU_FIELD_ID, "value": plu_val})
+        payload["custom_fields"] = cfs
+
+    res = (await _put("/product/update", payload)).get("data", {})
+    plu_saved = True
+    if new_plu is not None:
+        refetched = (await _get(f"/product/get-by-id/{product_id}")).get("data") or {}
+        plu_saved = (_extract_plu(refetched) == str(new_plu).strip())
+    return res, plu_saved
+
+async def update_supplier_name(supplier_id: str, new_name: str) -> dict:
+    """Taminotchi nomini yangilash."""
+    return (await _post("/supplier/update", {
+        "_id":  supplier_id,
+        "name": _to_latin(new_name),
+    })).get("data", {})
+
 # ── Taminot yaratish ───────────────────────────────────────────────
 
 async def create_purchase(items: list, supplier_id: str = "", note: str = "", discount: float = 0.0) -> dict:
@@ -595,7 +675,16 @@ FAQAT quyidagi JSON formatlaridan birini qaytaring:
 }}
 (Eslatma: narx aytilmagan bo'lsa null yozing; aytilgan bo'lsa raqam yozing.)
 
-4) Oddiy savol, salomlashish yoki tushuntirish bo'lsa:
+4) Agar foydalanuvchi mahsulot nomini o'zgartirmoqchi bo'lsa ("chupa chups nomini Chupa XL ga ozgartir", "shuni nomini Non 200gr qil"):
+{{"action": "rename_product", "product_query": "eski mahsulot nomi (agar 'shuni', 'buni' desa bo'sh qoldiring)", "new_name": "yangi nom"}}
+
+5) Agar foydalanuvchi mahsulotning PLU kodini o'zgartirmoqchi yoki qo'ymoqchi bo'lsa ("boyka olma plu sini 450 ga ozgartir", "shuni plu sini 399 qil", "olma ga plu 505 qoy"):
+{{"action": "update_plu", "product_query": "mahsulot nomi (agar 'shuni', 'buni' desa bo'sh qoldiring)", "new_plu": "yangi PLU raqami"}}
+
+6) Agar foydalanuvchi taminotchi nomini o'zgartirmoqchi bo'lsa ("taminotchi retro ni Retro Market ga ozgartir", "muhiddin aka taminotchi nomini Novvoy Muhiddin qil"):
+{{"action": "rename_supplier", "supplier_query": "eski taminotchi nomi", "new_name": "yangi nom"}}
+
+7) Oddiy savol, salomlashish yoki tushuntirish bo'lsa:
 {{"action": "reply", "text": "O'zbek tilida qisqa va foydali javob"}}
 
 Faqat JSON qaytaring!
@@ -1093,6 +1182,58 @@ async def on_button(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
             await q.edit_message_text(f"❌ Xato yuz berdi:\n{e}")
         return
 
+    if q.data == "chat_edit_cancel":
+        ctx.user_data.pop("pending_chat_edit", None)
+        await q.edit_message_text("❌ O'zgartirish bekor qilindi.")
+        return
+
+    if q.data == "chat_edit_confirm":
+        pending = ctx.user_data.pop("pending_chat_edit", None)
+        if not pending:
+            await q.edit_message_text("❌ Tasdiqlash muddati tugagan. Qaytadan yozing.")
+            return
+        await q.edit_message_text("⏳ Bito.uz da yangilanmoqda...")
+        try:
+            kind = pending["kind"]
+            if kind == "rename_product":
+                await update_product(pending["id"], new_name=pending["new_name"])
+                if ctx.user_data.get("last_product", {}).get("id") == pending["id"]:
+                    ctx.user_data["last_product"]["name"] = _to_latin(pending["new_name"])
+                await q.edit_message_text(
+                    f"✅ *Mahsulot nomi o'zgartirildi!*\n\n"
+                    f"📦 Eski: {_esc(pending['old_name'])}\n"
+                    f"✏️ Yangi: *{_esc(_to_latin(pending['new_name']))}*",
+                    parse_mode="Markdown",
+                )
+            elif kind == "update_plu":
+                _, plu_saved = await update_product(pending["id"], new_plu=pending["new_plu"])
+                if plu_saved:
+                    if ctx.user_data.get("last_product", {}).get("id") == pending["id"]:
+                        ctx.user_data["last_product"]["plu"] = pending["new_plu"]
+                    await q.edit_message_text(
+                        f"✅ *PLU kodi yangilandi!*\n\n"
+                        f"📦 Mahsulot: *{_esc(pending['name'])}*\n"
+                        f"🔢 Yangi PLU: `{pending['new_plu']}`",
+                        parse_mode="Markdown",
+                    )
+                else:
+                    await q.edit_message_text(
+                        f"⚠️ Bito Integration API v2 mavjud mahsulotning PLU (`custom_fields`) maydonini yangilashga ruxsat bermadi.\n"
+                        f"📦 *{_esc(pending['name'])}* uchun PLU `{pending['new_plu']}` ni Bito.uz saytidan kiriting (yangi mahsulot qo'shishda esa bot avtomatik saqlaydi).",
+                        parse_mode="Markdown",
+                    )
+            elif kind == "rename_supplier":
+                await update_supplier_name(pending["id"], pending["new_name"])
+                await q.edit_message_text(
+                    f"✅ *Taminotchi nomi o'zgartirildi!*\n\n"
+                    f"🏭 Eski: {_esc(pending['old_name'])}\n"
+                    f"✏️ Yangi: *{_esc(_to_latin(pending['new_name']))}*",
+                    parse_mode="Markdown",
+                )
+        except Exception as e:
+            await q.edit_message_text(f"❌ Xato yuz berdi:\n{e}")
+        return
+
     if q.data == "chat_add_pick_sup":
         pending = ctx.user_data.get("pending_chat_add")
         if not pending:
@@ -1410,6 +1551,109 @@ async def _handle_chatbot(update: Update, ctx: ContextTypes.DEFAULT_TYPE, text: 
 
     action = intent.get("action", "reply")
     history.append(f"User: {text}")
+
+    if action == "rename_product":
+        p_query = (intent.get("product_query") or "").strip()
+        new_name = _to_latin((intent.get("new_name") or "").strip())
+        if not new_name or len(new_name) < 3:
+            await update.message.reply_text("❌ Yangi nom kamida 3 ta harf bo'lishi kerak.")
+            return
+        found = await find_by_name(p_query, _to_latin(p_query)) if p_query else (
+            await find_by_name(last_prod["name"]) if last_prod else None
+        )
+        if not found:
+            await update.message.reply_text(f"😕 *{_esc(p_query or 'Mahsulot')}* topilmadi.", parse_mode="Markdown")
+            return
+        pid = found.get("_id") or found.get("id")
+        old_name = found.get("name", "")
+        ctx.user_data["pending_chat_edit"] = {
+            "kind":     "rename_product",
+            "id":       pid,
+            "old_name": old_name,
+            "new_name": new_name,
+        }
+        kb = InlineKeyboardMarkup([
+            [InlineKeyboardButton("✅ Ha, o'zgartirish", callback_data="chat_edit_confirm")],
+            [InlineKeyboardButton("❌ Bekor qilish", callback_data="chat_edit_cancel")],
+        ])
+        await update.message.reply_text(
+            f"⚠️ *Mahsulot nomini o'zgartirishni tasdiqlang:*\n\n"
+            f"📦 Eski nom: *{_esc(old_name)}*\n"
+            f"✏️ Yangi nom: *{_esc(new_name)}*",
+            parse_mode="Markdown",
+            reply_markup=kb,
+        )
+        history.append(f"Bot: asked confirm rename product {old_name} -> {new_name}")
+        return
+
+    if action == "update_plu":
+        p_query = (intent.get("product_query") or "").strip()
+        new_plu = str(intent.get("new_plu") or "").strip()
+        if not new_plu:
+            await update.message.reply_text("❌ Yangi PLU raqamini yozing.")
+            return
+        found = await find_by_name(p_query, _to_latin(p_query)) if p_query else (
+            await find_by_name(last_prod["name"]) if last_prod else None
+        )
+        if not found:
+            await update.message.reply_text(f"😕 *{_esc(p_query or 'Mahsulot')}* topilmadi.", parse_mode="Markdown")
+            return
+        pid = found.get("_id") or found.get("id")
+        pname = found.get("name", "")
+        old_plu = _extract_plu(found) or "yo'q"
+        ctx.user_data["pending_chat_edit"] = {
+            "kind":    "update_plu",
+            "id":      pid,
+            "name":    pname,
+            "new_plu": new_plu,
+        }
+        kb = InlineKeyboardMarkup([
+            [InlineKeyboardButton("✅ Ha, o'zgartirish", callback_data="chat_edit_confirm")],
+            [InlineKeyboardButton("❌ Bekor qilish", callback_data="chat_edit_cancel")],
+        ])
+        await update.message.reply_text(
+            f"⚠️ *PLU raqamini o'zgartirishni tasdiqlang:*\n\n"
+            f"📦 Mahsulot: *{_esc(pname)}*\n"
+            f"🔢 Eski PLU: `{old_plu}`\n"
+            f"✏️ Yangi PLU: `{new_plu}`",
+            parse_mode="Markdown",
+            reply_markup=kb,
+        )
+        history.append(f"Bot: asked confirm update PLU {pname} -> {new_plu}")
+        return
+
+    if action == "rename_supplier":
+        s_query = (intent.get("supplier_query") or "").strip()
+        new_name = _to_latin((intent.get("new_name") or "").strip())
+        if not s_query or not new_name:
+            await update.message.reply_text("❌ Eski va yangi taminotchi nomini yozing.")
+            return
+        all_sups = await get_suppliers()
+        matched = _match_supplier_by_query(s_query, all_sups)
+        if not matched:
+            await update.message.reply_text(f"😕 *{_esc(s_query)}* taminotchisi topilmadi.", parse_mode="Markdown")
+            return
+        sid = matched.get("_id") or matched.get("id")
+        old_name = matched.get("name", "")
+        ctx.user_data["pending_chat_edit"] = {
+            "kind":     "rename_supplier",
+            "id":       sid,
+            "old_name": old_name,
+            "new_name": new_name,
+        }
+        kb = InlineKeyboardMarkup([
+            [InlineKeyboardButton("✅ Ha, o'zgartirish", callback_data="chat_edit_confirm")],
+            [InlineKeyboardButton("❌ Bekor qilish", callback_data="chat_edit_cancel")],
+        ])
+        await update.message.reply_text(
+            f"⚠️ *Taminotchi nomini o'zgartirishni tasdiqlang:*\n\n"
+            f"🏭 Eski nom: *{_esc(old_name)}*\n"
+            f"✏️ Yangi nom: *{_esc(new_name)}*",
+            parse_mode="Markdown",
+            reply_markup=kb,
+        )
+        history.append(f"Bot: asked confirm rename supplier {old_name} -> {new_name}")
+        return
 
     if action == "check_plu":
         query = (intent.get("query") or "").strip()
