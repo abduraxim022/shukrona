@@ -456,6 +456,48 @@ async def find_by_name(name: str, original_name: str = "") -> Optional[dict]:
 
 # ── Mahsulot yaratish ──────────────────────────────────────────────
 
+_last_generated_sku: int = 0
+_used_skus_session: set[str] = set()
+
+async def get_next_sku() -> str:
+    """Bito ketma-ketligida keyingi 6 xonadan oshmaydigan bo'sh SKU olish."""
+    global _last_generated_sku
+    used_skus: set[str] = set(_used_skus_session)
+    latest_num = 0
+
+    try:
+        d = await _post("/product/get-paging", {"page": 1, "limit": 50})
+        for it in d.get("data", {}).get("data", []):
+            s = str(it.get("sku") or "").strip()
+            if s:
+                used_skus.add(s)
+                if s.isdigit() and len(s) <= 6:
+                    latest_num = max(latest_num, int(s))
+    except Exception:
+        pass
+
+    try:
+        all_prods = await get_all_products_cached()
+        for it in all_prods:
+            s = str(it.get("sku") or "").strip()
+            if s:
+                used_skus.add(s)
+    except Exception:
+        pass
+
+    base = max(latest_num, _last_generated_sku, 10000)
+    candidate = base + 1
+    while str(candidate) in used_skus and candidate <= 999999:
+        candidate += 1
+    if candidate > 999999:
+        candidate = 10000
+        while str(candidate) in used_skus and candidate <= 999999:
+            candidate += 1
+
+    _last_generated_sku = candidate
+    _used_skus_session.add(str(candidate))
+    return str(candidate)
+
 async def create_product(
     name: str,
     barcode: str,
@@ -466,7 +508,7 @@ async def create_product(
     plu: str = "",
     is_weight: bool = False,
 ) -> dict:
-    sku = str(int(time.time() * 1000))[-8:]
+    sku = await get_next_sku()
     pids = await get_price_ids()
     prices_arr = []
     if pids.get("tannarx"):
