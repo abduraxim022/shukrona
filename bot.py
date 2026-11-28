@@ -983,7 +983,11 @@ FAQAT quyidagi JSON formatlaridan birini qaytaring:
 13) Agar foydalanuvchi mahsulotlarning bosh harfini katta harfga o'zgartirishni so'rasa ("barcha mahsulotlarning bosh harfini katta qil", "dudlangan maxsulotlardagi barchasini bosh harfi katta bolsin", "retro taminotchi mahsulotlari bosh harfini katta qil"):
 {{"action": "capitalize_products", "category_query": "kategoriya nomi agar aytilgan bo'lsa, aks holda bo'sh", "supplier_query": "taminotchi nomi agar aytilgan bo'lsa, aks holda bo'sh"}}
 
-14) Oddiy savol, salomlashish yoki tushuntirish bo'lsa:
+14) Agar foydalanuvchi mahsulotga ma'lum oraliqdagi yoki ma'lum sondan keyingi BO'SH PLU kodini topib biriktirishni so'rasa ("avakadoga 300 400 orasida bosh plu bolsa shunga kiritib ber", "olma ga 300 dan keyingi bosh plu qoy", "shunga 100 dan 200 gacha bosh plu biriktir"):
+{{"action": "assign_free_plu", "product_query": "mahsulot nomi (agar 'shunga', 'bunga' desa bo'sh qoldiring)", "min_plu": 300, "max_plu": 400}}
+(Eslatma: agar faqat "300 dan keyin" desa max_plu ni null yozing.)
+
+15) Oddiy savol, salomlashish yoki tushuntirish bo'lsa:
 {{"action": "reply", "text": "O'zbek tilida qisqa va foydali javob"}}
 
 Faqat JSON qaytaring!
@@ -2752,6 +2756,51 @@ async def _handle_chatbot(update: Update, ctx: ContextTypes.DEFAULT_TYPE, text: 
             reply_markup=kb,
         )
         history.append(f"Bot: asked confirm rename product {old_name} -> {new_name}")
+        return
+
+    if action == "assign_free_plu":
+        p_query = (intent.get("product_query") or "").strip()
+        lo = int(intent.get("min_plu") or 1)
+        hi = int(intent["max_plu"]) if intent.get("max_plu") is not None else (lo + 5000)
+        if lo > hi:
+            lo, hi = hi, lo
+
+        found = await find_by_name(p_query, _to_latin(p_query)) if p_query else (
+            await find_by_name(last_prod["name"]) if last_prod else None
+        )
+        if not found:
+            await update.message.reply_text(f"😕 *{_esc(p_query or 'Mahsulot')}* topilmadi.", parse_mode="Markdown")
+            return
+
+        all_prods = await get_all_products_cached()
+        used_plus = {int(_extract_plu(p)) for p in all_prods if _extract_plu(p).isdigit()}
+        free_plu = next((n for n in range(lo, hi + 1) if n not in used_plus), None)
+        if free_plu is None:
+            await update.message.reply_text(f"😕 `{lo}–{hi}` oralig'ida bo'sh PLU qolmagan.", parse_mode="Markdown")
+            return
+
+        pid = found.get("_id") or found.get("id")
+        pname = found.get("name", "")
+        old_plu = _extract_plu(found) or "yo'q"
+        ctx.user_data["pending_chat_edit"] = {
+            "kind":    "update_plu",
+            "id":      pid,
+            "name":    pname,
+            "new_plu": str(free_plu),
+        }
+        kb = InlineKeyboardMarkup([
+            [InlineKeyboardButton(f"✅ Ha, PLU {free_plu} biriktirish", callback_data="chat_edit_confirm")],
+            [InlineKeyboardButton("❌ Bekor qilish", callback_data="chat_edit_cancel")],
+        ])
+        await update.message.reply_text(
+            f"⚠️ *Bo'sh PLU biriktirishni tasdiqlang:*\n\n"
+            f"📦 Mahsulot: *{_esc(pname)}*\n"
+            f"🔢 Hozirgi PLU: `{old_plu}`\n"
+            f"✨ Topilgan bo'sh PLU (`{lo}–{hi}`): *{free_plu}*",
+            parse_mode="Markdown",
+            reply_markup=kb,
+        )
+        history.append(f"Bot: found free PLU {free_plu} for {pname}")
         return
 
     if action == "update_plu":
