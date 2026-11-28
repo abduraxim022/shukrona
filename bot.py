@@ -322,9 +322,32 @@ def _update_cached_product(updated: dict):
             return
     _products_cache.insert(0, updated)
 
-async def find_plu_products(query: str = "", limit: int = 200) -> list[dict]:
+async def find_plu_products(query: str = "", limit: int = 200, latest: bool = False) -> list[dict]:
     """PLU bo'yicha yoki nom bo'yicha (katta/kichik, o/o' farqsiz) PLU li mahsulotlarni topish."""
     all_prods = await get_all_products_cached()
+
+    if latest:
+        # Yangi qo'shilgan/yangilangan mahsulotlar darhol ko'rinishi uchun 1-sahifani yangilab birlashtirish
+        by_id: dict[str, dict] = {}
+        try:
+            d = await _post("/product/get-paging", {"page": 1, "limit": 50})
+            for it in d.get("data", {}).get("data", []):
+                pid = it.get("_id") or it.get("id")
+                if pid:
+                    by_id[pid] = it
+        except Exception:
+            pass
+        for it in all_prods:
+            pid = it.get("_id") or it.get("id")
+            if pid and pid not in by_id:
+                by_id[pid] = it
+        plu_items = [it for it in by_id.values() if _extract_plu(it)]
+        plu_items.sort(
+            key=lambda it: max(str(it.get("updated_at") or ""), str(it.get("created_at") or "")),
+            reverse=True,
+        )
+        return plu_items[:limit]
+
     q = (query or "").strip()
     qn = _norm_search(q)
 
@@ -917,7 +940,13 @@ FAQAT quyidagi JSON formatlaridan birini qaytaring:
 10) Agar foydalanuvchi yangi kategoriya yaratish yoki qo'shishni so'rasa ("yangi kategoriya qosh Nonvoylik", "kategoriya yaratish Ichimliklar"):
 {{"action": "create_category", "name": "kategoriya nomi"}}
 
-11) Oddiy savol, salomlashish yoki tushuntirish bo'lsa:
+11) Agar foydalanuvchi eng oxirgi qo'shilgan PLU kodlarini so'rasa ("eng oxirgi qoshilgan plular", "oxirgi plu lar", "yangi plu kodlar", "oxirgi 10 ta plu"):
+{{"action": "latest_plu", "count": 20}}
+
+12) Agar foydalanuvchi mahsulotni (yoki mahsulotlarni) ma'lum bir kategoriyaga qo'shish, o'tkazish yoki ko'chirishni so'rasa ("andalus kolbasa ni kolbasa kategoriyasiga qosh", "shuni ichimliklar kategoriyasiga kochir", "kolbasa mahsulotlarini kolbasa kategoriyasiga otkaz"):
+{{"action": "move_category", "product_query": "mahsulot nomi (agar 'shuni', 'buni' desa bo'sh qoldiring)", "category_name": "kategoriya nomi"}}
+
+13) Oddiy savol, salomlashish yoki tushuntirish bo'lsa:
 {{"action": "reply", "text": "O'zbek tilida qisqa va foydali javob"}}
 
 Faqat JSON qaytaring!
@@ -1722,11 +1751,12 @@ async def on_button(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
         await q.edit_message_text("❌ O'zgartirish bekor qilindi.")
         return
 
-    if q.data == "chat_edit_confirm":
+    if q.data in ("chat_edit_confirm", "chat_edit_confirm_first"):
         pending = ctx.user_data.pop("pending_chat_edit", None)
         if not pending:
             await q.edit_message_text("❌ Tasdiqlash muddati tugagan. Qaytadan yozing.")
             return
+        only_first = (q.data == "chat_edit_confirm_first")
         await q.edit_message_text("⏳ Bito.uz da yangilanmoqda...")
         try:
             kind = pending["kind"]
@@ -1780,6 +1810,49 @@ async def on_button(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
                     f"📂 Nomi: *{_esc(_to_latin(pending['name']))}*",
                     parse_mode="Markdown",
                 )
+            elif kind == "move_category":
+                global _products_cache_ts
+                cat_id = pending.get("category_id", "")
+                cat_name = pending.get("category_name", "")
+                created_new = False
+                if pending.get("create_category") or not cat_id:
+                    new_cat = await create_category(cat_name)
+                    cat_id = new_cat.get("_id") or new_cat.get("id") or ""
+                    if not cat_id:
+                        cats = await get_categories()
+                        matched_cat = match_category(cat_name, cats)
+                        if matched_cat:
+                            cat_id = matched_cat.get("_id") or matched_cat.get("id") or ""
+                    created_new = True
+                if not cat_id:
+                    await q.edit_message_text("❌ Kategoriya ID si olinmadi.")
+                    return
+
+                target_items = pending["items"][:1] if only_first else pending["items"]
+                ok_names, fail_names = [], []
+                for it in target_items:
+                    try:
+                        await update_product(it["id"], new_category_id=cat_id)
+                        ok_names.append(it["name"])
+                    except Exception:
+                        fail_names.append(it["name"])
+                _products_cache_ts = 0.0
+
+                created_note = " _(yangi yaratildi)_" if created_new else ""
+                if len(ok_names) == 1 and not fail_names:
+                    await q.edit_message_text(
+                        f"✅ *Mahsulot kategoriyaga o'tkazildi!*\n\n"
+                        f"📦 Mahsulot: *{_esc(ok_names[0])}*\n"
+                        f"📂 Kategoriya: *{_esc(cat_name)}*{created_note}",
+                        parse_mode="Markdown",
+                    )
+                else:
+                    fail_line = f"\n❌ Xato: {len(fail_names)} ta" if fail_names else ""
+                    await q.edit_message_text(
+                        f"✅ *{len(ok_names)} ta mahsulot kategoriyaga o'tkazildi!*\n\n"
+                        f"📂 Kategoriya: *{_esc(cat_name)}*{created_note}{fail_line}",
+                        parse_mode="Markdown",
+                    )
         except Exception as e:
             await q.edit_message_text(f"❌ Xato yuz berdi:\n{e}")
         return
@@ -2151,10 +2224,10 @@ async def _reply_stock_check(message, ctx: ContextTypes.DEFAULT_TYPE, query: str
 
     await wait_msg.edit_text("\n".join(lines), parse_mode="Markdown", reply_markup=InlineKeyboardMarkup(kb))
 
-async def _reply_plu_check(message, ctx: ContextTypes.DEFAULT_TYPE, query: str = ""):
+async def _reply_plu_check(message, ctx: ContextTypes.DEFAULT_TYPE, query: str = "", latest: bool = False, count: int = 20):
     """Mahsulot PLU raqamlarini filtrlash va tahrirlash tugmalari bilan chiqarish."""
     wait_msg = await message.reply_text("🔎 PLU raqamlari yuklanmoqda...")
-    items = await find_plu_products(query, limit=200)
+    items = await find_plu_products(query, limit=(count if latest else 200), latest=latest)
     if not items:
         await wait_msg.edit_text(
             f"😕 *{_esc(query or 'Mahsulotlar')}* bo'yicha PLU raqami topilmadi.",
@@ -2170,7 +2243,12 @@ async def _reply_plu_check(message, ctx: ContextTypes.DEFAULT_TYPE, query: str =
         "unit": _extract_unit_name(first_it), "cost": cost, "sell": sell, "plu": _extract_plu(first_it),
     }
 
-    title = f"🔢 *PLU filtri («{_esc(query)}»)*" if query else "🔢 *PLU raqamli mahsulotlar*"
+    if latest:
+        title = f"🆕 *Eng oxirgi qo'shilgan PLU kodlari ({len(items)} ta)*"
+    elif query:
+        title = f"🔢 *PLU filtri («{_esc(query)}»)*"
+    else:
+        title = "🔢 *PLU raqamli mahsulotlar*"
     ctx.user_data["browse_state"] = {
         "title": title,
         "items": items,
@@ -2182,6 +2260,8 @@ def _local_chat_fallback(text: str) -> Optional[dict]:
     """Agar AI vaqtincha band bo'lsa oddiy buyruqlarni mahalliy tahlil qilish."""
     low = text.lower().strip()
     if "plu" in low:
+        if any(w in low for w in ("oxirgi", "yangi", "so'nggi", "songgi")):
+            return {"action": "latest_plu", "count": 20}
         q = re.sub(r"\b(plu|kodi|raqami|raqamlari|raqamlarini|nechchi|nima|qaysi|mahsulot|chiqar|ber|menga)\b", "", low).strip()
         return {"action": "check_plu", "query": q}
     m_add = re.search(r"(.+?)\s+(?:ga\s+)?(\d+(?:[.,]\d+)?)\s*(?:ta|dona|kg)?\s*qo'?sh", low)
@@ -2389,6 +2469,97 @@ async def _handle_chatbot(update: Update, ctx: ContextTypes.DEFAULT_TYPE, text: 
         cname = (intent.get("name") or "").strip()
         await _ask_create_category(update.message, ctx, cname)
         history.append(f"Bot: asked confirm create category {cname}")
+        return
+
+    if action == "latest_plu":
+        try:
+            cnt = max(5, min(50, int(intent.get("count") or 20)))
+        except Exception:
+            cnt = 20
+        await _reply_plu_check(update.message, ctx, latest=True, count=cnt)
+        history.append(f"Bot: showed latest {cnt} PLUs")
+        return
+
+    if action == "move_category":
+        p_query = (intent.get("product_query") or "").strip()
+        cat_query = (intent.get("category_name") or "").strip()
+        if not cat_query:
+            await update.message.reply_text("❌ Qaysi kategoriyaga ko'chirish kerakligini yozing.")
+            return
+
+        matches = []
+        if p_query:
+            matches = await search_products(p_query, limit=15)
+        elif last_prod:
+            found = await find_by_name(last_prod["name"])
+            if found:
+                matches = [found]
+
+        if not matches:
+            await update.message.reply_text(
+                f"😕 *{_esc(p_query or 'Mahsulot')}* topilmadi.",
+                parse_mode="Markdown",
+            )
+            return
+
+        # Agar aniq nom mos kelsa, faqat o'shani olish
+        if p_query and len(matches) > 1:
+            pqn = _norm_search(p_query)
+            exact = [m for m in matches if _norm_search(m.get("name", "")) == pqn]
+            if exact:
+                matches = [exact[0]]
+
+        cats = await get_categories()
+        cat = match_category(cat_query, cats)
+        target_cat_name = cat.get("name", "") if cat else _to_latin(cat_query)
+        target_cat_id = (cat.get("_id") or cat.get("id")) if cat else ""
+
+        items_payload = [
+            {"id": m.get("_id") or m.get("id"), "name": m.get("name", "")}
+            for m in matches
+            if (m.get("_id") or m.get("id"))
+        ]
+        ctx.user_data["pending_chat_edit"] = {
+            "kind":            "move_category",
+            "items":           items_payload,
+            "category_id":     target_cat_id,
+            "category_name":   target_cat_name,
+            "create_category": cat is None,
+        }
+
+        cat_note = (
+            f"📂 Kategoriya: *{_esc(target_cat_name)}*"
+            if cat else
+            f"📂 Yangi kategoriya yaratiladi: *{_esc(target_cat_name)}*"
+        )
+        if len(items_payload) == 1:
+            kb = InlineKeyboardMarkup([
+                [InlineKeyboardButton("✅ Ha, o'tkazish", callback_data="chat_edit_confirm")],
+                [InlineKeyboardButton("❌ Bekor qilish", callback_data="chat_edit_cancel")],
+            ])
+            await update.message.reply_text(
+                f"⚠️ *Kategoriyaga o'tkazishni tasdiqlang:*\n\n"
+                f"📦 Mahsulot: *{_esc(items_payload[0]['name'])}*\n"
+                f"{cat_note}",
+                parse_mode="Markdown",
+                reply_markup=kb,
+            )
+        else:
+            preview = "\n".join(f"  {i}. {_esc(it['name'])}" for i, it in enumerate(items_payload[:8], 1))
+            more = f"\n  ... va yana {len(items_payload) - 8} ta" if len(items_payload) > 8 else ""
+            kb = InlineKeyboardMarkup([
+                [InlineKeyboardButton(f"✅ Barchasini o'tkazish ({len(items_payload)} ta)", callback_data="chat_edit_confirm")],
+                [InlineKeyboardButton(f"1️⃣ Faqat 1-chisini ({items_payload[0]['name'][:22]})", callback_data="chat_edit_confirm_first")],
+                [InlineKeyboardButton("❌ Bekor qilish", callback_data="chat_edit_cancel")],
+            ])
+            await update.message.reply_text(
+                f"⚠️ *Kategoriyaga o'tkazishni tasdiqlang:*\n\n"
+                f"📦 Topilgan mahsulotlar ({len(items_payload)} ta):\n{preview}{more}\n\n"
+                f"{cat_note}",
+                parse_mode="Markdown",
+                reply_markup=kb,
+            )
+        history.append(f"Bot: asked confirm move {len(items_payload)} item(s) -> {target_cat_name}")
         return
 
     if action == "check_plu":
