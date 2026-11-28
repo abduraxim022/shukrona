@@ -1390,6 +1390,27 @@ async def on_photo(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
     except Exception as e:
         await msg.edit_text(f"❌ Rasmni yuklab bo'lmadi:\n{e}"); return
 
+    # Agar fakturadagi yangi mahsulot uchun shtrix-kod rasmi kutilayotgan bo'lsa
+    wiz = ctx.user_data.get("inv_wizard")
+    if wiz and wiz.get("step") == "barcode" and uid in sessions:
+        await msg.edit_text("🔖 Rasmdan shtrix-kod o'qilmoqda...")
+        try:
+            info = await asyncio.to_thread(ai_classify_photo, image)
+            barcode = re.sub(r"\D", "", str(info.get("barcode") or ""))
+        except Exception:
+            barcode = ""
+        if barcode:
+            idx = wiz["idx"]
+            sessions[uid]["products"][idx]["ai_barcode"] = barcode
+            await msg.edit_text(f"✅ Shtrix-kod o'qildi: `{barcode}`", parse_mode="Markdown")
+            await _wizard_ask_category(update.message, ctx, uid, idx, edit=False)
+        else:
+            await msg.edit_text(
+                "😕 Rasmdan shtrix-kod raqami aniq o'qilmadi.\n"
+                "Yaqinroq qilib qayta rasm yuboring, raqamini yozing yoki «Shtrix-kodsiz» tugmasini bosing."
+            )
+        return
+
     await msg.edit_text("🔍 Rasm turi aniqlanmoqda...")
     photo_info = {}
     try:
@@ -2304,7 +2325,7 @@ async def _wizard_ask_barcode(target_msg, ctx: ContextTypes.DEFAULT_TYPE, uid: i
     txt = (
         f"🆕 *Yangi mahsulot ({pos}/{total_new}):* *{_esc(p['ai_name'])}*\n"
         f"🏷 Sotish narxi: *{_fmt(p['ai_selling_price'])} so'm*\n\n"
-        f"🔖 *Shtrix-kodni yozing* (yoki tugmani bosing):"
+        f"🔖 *Shtrix-kod rasmini yuboring*, raqamini yozing yoki tugmani bosing:"
     )
     if edit:
         await target_msg.edit_text(txt, parse_mode="Markdown", reply_markup=InlineKeyboardMarkup(kb))
