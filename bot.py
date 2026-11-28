@@ -49,11 +49,11 @@ GEMINI_API_KEY = os.getenv("GEMINI_API_KEY", "")
 BITO_API_KEY   = os.getenv("BITO_API_KEY", "")
 BITO_BASE      = "https://api.bito.uz/integration-api/integration/api/v2"
 
-ORG_ID         = os.getenv("BITO_ORG_ID", "")
-WAREHOUSE_ID   = os.getenv("BITO_WAREHOUSE_ID", "")
-CURRENCY_ID    = os.getenv("BITO_CURRENCY_ID", "")
-RESPONSIBLE_ID = os.getenv("BITO_RESPONSIBLE_ID", "")
-PRICE_ID       = os.getenv("BITO_PRICE_ID", "")
+ORG_ID         = os.getenv("BITO_ORG_ID")         or "6ad0a7e7fc250673acd1a025"  # Shukrona Premium
+WAREHOUSE_ID   = os.getenv("BITO_WAREHOUSE_ID")   or "6ad0a823e8a06e5f36fb201c"  # SHUKRONA PREMIUM
+CURRENCY_ID    = os.getenv("BITO_CURRENCY_ID")    or "6a0c2f1eda5d468be5c14c41"  # So'm
+RESPONSIBLE_ID = os.getenv("BITO_RESPONSIBLE_ID") or "6a952ce6bbcbe784b6f8b868"
+PRICE_ID       = os.getenv("BITO_PRICE_ID")       or "6a0c3166f4fa2e6276a82259"  # Tannarx
 
 ALLOWED_USERS  = [int(x) for x in os.getenv("ALLOWED_USERS", "").split(",") if x.strip().isdigit()]
 
@@ -917,8 +917,14 @@ async def cmd_status(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
     msg = await update.message.reply_text("🔄 Tekshirilmoqda...")
     try:
         cats = await get_categories()
+        orgs = await get_organizations()
+        wh_map = await get_warehouses_map()
+        org_name = next(((o.get("name") or "") for o in orgs if (o.get("_id") or o.get("id")) == ORG_ID), ORG_ID)
+        wh_name = wh_map.get(WAREHOUSE_ID, WAREHOUSE_ID)
         lines = [
             "✅ *Bito.uz bilan ulanish ishlayapti!*\n",
+            f"🏢 Default tashkilot: *{_esc(org_name)}*",
+            f"🏭 Default ombor: *{_esc(wh_name)}*",
             f"📂 Kategoriyalar: {len(cats)} ta",
             "",
             "*Sozlamalar:*",
