@@ -583,6 +583,27 @@ async def update_supplier_name(supplier_id: str, new_name: str) -> dict:
         "name": _to_latin(new_name),
     })).get("data", {})
 
+async def create_supplier(name: str, phone: str = "") -> dict:
+    """Yangi taminotchi yaratish."""
+    body: dict = {
+        "name":             _to_latin(name),
+        "type":             "natural",
+        "organization_ids": [ORG_ID],
+    }
+    if phone:
+        body["phone_number"] = phone.strip()
+    return (await _post("/supplier/create", body)).get("data", {})
+
+async def create_category(name: str) -> dict:
+    """Yangi kategoriya yaratish."""
+    global _categories_cache
+    res = (await _post("/category/create", {
+        "name":             _to_latin(name),
+        "organization_ids": [ORG_ID],
+    })).get("data", {})
+    _categories_cache = []
+    return res
+
 # ── Taminot yaratish ───────────────────────────────────────────────
 
 async def create_purchase(items: list, supplier_id: str = "", note: str = "", discount: float = 0.0) -> dict:
@@ -661,6 +682,22 @@ def _clean_json(text: str) -> dict:
     elif "```" in text:
         text = text.split("```")[1].split("```")[0].strip()
     return json.loads(text)
+
+def ai_classify_photo(image_bytes: bytes) -> dict:
+    """Rasm faktura/nakladnoymi yoki bitta mahsulot/shtrix-kodmi aniqlash."""
+    prompt = """
+Ushbu rasmni tahlil qiling va FAQAT JSON qaytaring:
+- Agar bu faktura, nakladnoy, chek yoki ko'p mahsulotli ro'yxat/jadval bo'lsa:
+  {"type": "invoice"}
+- Agar bu bitta mahsulot qadoqi, narx yorlig'i (cennik) yoki shtrix-kod (barcode) rasmi bo'lsa:
+  {"type": "barcode", "barcode": "shtrix-kod ostidagi raqamlar (faqat raqam, bo'lmasa bo'sh)", "product_hint": "rasmda ko'ringan mahsulot nomi lotinchada yoki bo'sh"}
+Faqat JSON qaytaring!
+"""
+    raw = _gemini_call([
+        genai_client.types.Part.from_bytes(data=image_bytes, mime_type="image/jpeg"),
+        prompt,
+    ])
+    return _clean_json(raw)
 
 def ai_read_invoice(image_bytes: bytes) -> dict:
     prompt = """
@@ -832,7 +869,13 @@ FAQAT quyidagi JSON formatlaridan birini qaytaring:
 8) Agar foydalanuvchi ma'lum bir taminotchi bo'yicha mahsulotlarni filtrlashni so'rasa ("retro taminotchi mahsulotlari", "muhiddin aka tovarlarini chiqar"):
 {{"action": "filter_supplier", "query": "taminotchi nomi (umumiy ro'yxat bo'lsa bo'sh qoldiring)"}}
 
-9) Oddiy savol, salomlashish yoki tushuntirish bo'lsa:
+9) Agar foydalanuvchi yangi taminotchi yaratish yoki qo'shishni so'rasa ("yangi taminotchi qosh Novvoy Toshkent", "taminotchi yaratish Sardor +998901234567"):
+{{"action": "create_supplier", "name": "taminotchi nomi", "phone": "telefon raqami yoki bo'sh"}}
+
+10) Agar foydalanuvchi yangi kategoriya yaratish yoki qo'shishni so'rasa ("yangi kategoriya qosh Nonvoylik", "kategoriya yaratish Ichimliklar"):
+{{"action": "create_category", "name": "kategoriya nomi"}}
+
+11) Oddiy savol, salomlashish yoki tushuntirish bo'lsa:
 {{"action": "reply", "text": "O'zbek tilida qisqa va foydali javob"}}
 
 Faqat JSON qaytaring!
@@ -904,10 +947,11 @@ async def cmd_menu(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
 async def cmd_help(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
     await update.message.reply_text(
         "🤖 *Bot imkoniyatlari:*\n\n"
-        "1️⃣ *Faktura rasmi* — rasm yuboring, AI lotinchada o'qiydi va omborda borlarini ko'rsatadi.\n"
+        "1️⃣ *Faktura va Shtrix-kod rasmi* — faktura rasmini yuborsangiz taminotga tayyorlaydi, bitta mahsulot/shtrix-kod rasmini yuborsangiz qoldiq va narxini chiqaradi.\n"
         "2️⃣ *Qo'lda kiritish* (`/add`) — yaqin taminotchilar bilan bosqichma-bosqich forma.\n"
         "3️⃣ *Filtrlash & Tahrirlash* — `/categories`, `/suppliers`, `/plu`, `/stock` orqali barcha mahsulotlarni filtrlab, `[✏️ N]` tugmasi bilan tahrirlang.\n"
-        "4️⃣ *AI Chatbot* — qoldiq, narx, PLU so'rash, omborga qo'shish, nom/PLU/taminotchi o'zgartirish.",
+        "4️⃣ *Yangi yaratish* — `/newsupplier <nom>` va `/newcategory <nom>` (yoki chatda «yangi taminotchi qosh ...»).\n"
+        "5️⃣ *AI Chatbot* — qoldiq, narx, PLU so'rash, omborga qo'shish, nom/PLU/taminotchi o'zgartirish.",
         parse_mode="Markdown",
         reply_markup=ReplyKeyboardRemove(),
     )
@@ -1034,6 +1078,84 @@ async def _send_suppliers_picker(target_msg, page: int = 0, edit: bool = False):
     else:
         await target_msg.reply_text(txt, parse_mode="Markdown", reply_markup=InlineKeyboardMarkup(kb))
 
+async def _ask_create_supplier(message, ctx: ContextTypes.DEFAULT_TYPE, name: str, phone: str = ""):
+    clean_name = _to_latin(name).strip()
+    if len(clean_name) < 2:
+        await message.reply_text("❌ Taminotchi nomi kamida 2 ta harf bo'lishi kerak.")
+        return
+    ctx.user_data["pending_chat_edit"] = {
+        "kind":  "create_supplier",
+        "name":  clean_name,
+        "phone": phone.strip(),
+    }
+    kb = InlineKeyboardMarkup([
+        [InlineKeyboardButton("✅ Ha, yaratish", callback_data="chat_edit_confirm")],
+        [InlineKeyboardButton("❌ Bekor qilish", callback_data="chat_edit_cancel")],
+    ])
+    phone_line = f"\n📞 Telefon: `{_esc(phone)}`" if phone else ""
+    await message.reply_text(
+        f"⚠️ *Yangi taminotchi yaratishni tasdiqlang:*\n\n"
+        f"🏭 Nomi: *{_esc(clean_name)}*{phone_line}",
+        parse_mode="Markdown",
+        reply_markup=kb,
+    )
+
+async def _ask_create_category(message, ctx: ContextTypes.DEFAULT_TYPE, name: str):
+    clean_name = _to_latin(name).strip()
+    if len(clean_name) < 2:
+        await message.reply_text("❌ Kategoriya nomi kamida 2 ta harf bo'lishi kerak.")
+        return
+    ctx.user_data["pending_chat_edit"] = {
+        "kind": "create_category",
+        "name": clean_name,
+    }
+    kb = InlineKeyboardMarkup([
+        [InlineKeyboardButton("✅ Ha, yaratish", callback_data="chat_edit_confirm")],
+        [InlineKeyboardButton("❌ Bekor qilish", callback_data="chat_edit_cancel")],
+    ])
+    await message.reply_text(
+        f"⚠️ *Yangi kategoriya yaratishni tasdiqlang:*\n\n"
+        f"📂 Nomi: *{_esc(clean_name)}*",
+        parse_mode="Markdown",
+        reply_markup=kb,
+    )
+
+async def cmd_newsupplier(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
+    """Yangi taminotchi yaratish."""
+    if not await _allowed(update): return
+    raw = " ".join(ctx.args).strip() if ctx.args else ""
+    if not raw:
+        await update.message.reply_text(
+            "🏭 Yangi taminotchi yaratish:\n"
+            "`/newsupplier Novvoy Toshkent`\n"
+            "yoki telefon bilan:\n"
+            "`/newsupplier Novvoy Toshkent +998901234567`\n\n"
+            "Yoki chatda shunchaki yozing: _«yangi taminotchi qosh Novvoy Toshkent»_",
+            parse_mode="Markdown",
+        )
+        return
+    m_phone = re.search(r"(\+?\d[\d\-\s]{7,}\d)$", raw)
+    phone = ""
+    name = raw
+    if m_phone:
+        phone = re.sub(r"\s+", "", m_phone.group(1))
+        name = raw[:m_phone.start()].strip()
+    await _ask_create_supplier(update.message, ctx, name, phone)
+
+async def cmd_newcategory(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
+    """Yangi kategoriya yaratish."""
+    if not await _allowed(update): return
+    name = " ".join(ctx.args).strip() if ctx.args else ""
+    if not name:
+        await update.message.reply_text(
+            "📂 Yangi kategoriya yaratish:\n"
+            "`/newcategory Nonvoylik mahsulotlari`\n\n"
+            "Yoki chatda shunchaki yozing: _«yangi kategoriya qosh Nonvoylik»_",
+            parse_mode="Markdown",
+        )
+        return
+    await _ask_create_category(update.message, ctx, name)
+
 async def cmd_suppliers(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
     if not await _allowed(update): return
     msg = await update.message.reply_text("🔄 Taminotchilar yuklanmoqda...")
@@ -1096,6 +1218,24 @@ async def on_photo(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
         image = bytes(await file.download_as_bytearray())
     except Exception as e:
         await msg.edit_text(f"❌ Rasmni yuklab bo'lmadi:\n{e}"); return
+
+    await msg.edit_text("🔍 Rasm turi aniqlanmoqda...")
+    photo_info = {}
+    try:
+        photo_info = await asyncio.to_thread(ai_classify_photo, image)
+    except Exception as e:
+        logger.warning(f"ai_classify_photo xato, faktura sifatida davom etilmoqda: {e}")
+
+    if photo_info.get("type") == "barcode":
+        barcode = re.sub(r"\D", "", str(photo_info.get("barcode") or ""))
+        hint = (photo_info.get("product_hint") or "").strip()
+        if barcode:
+            await _reply_stock_check(update.message, ctx, barcode, wait_msg=msg)
+        elif hint:
+            await _reply_stock_check(update.message, ctx, hint, wait_msg=msg)
+        else:
+            await msg.edit_text("😕 Rasmdan shtrix-kod raqami aniq o'qilmadi. Shtrix-kodni yaqinroq va yorug'roq qilib rasmga oling.")
+        return
 
     await msg.edit_text("🔍 Faktura tahlil qilinmoqda (lotinchaga o'girish, dona/kg)...")
     try:
@@ -1583,6 +1723,21 @@ async def on_button(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
                     f"✏️ Yangi: *{_esc(_to_latin(pending['new_name']))}*",
                     parse_mode="Markdown",
                 )
+            elif kind == "create_supplier":
+                await create_supplier(pending["name"], pending.get("phone", ""))
+                phone_line = f"\n📞 Telefon: `{_esc(pending['phone'])}`" if pending.get("phone") else ""
+                await q.edit_message_text(
+                    f"✅ *Yangi taminotchi yaratildi!*\n\n"
+                    f"🏭 Nomi: *{_esc(_to_latin(pending['name']))}*{phone_line}",
+                    parse_mode="Markdown",
+                )
+            elif kind == "create_category":
+                await create_category(pending["name"])
+                await q.edit_message_text(
+                    f"✅ *Yangi kategoriya yaratildi!*\n\n"
+                    f"📂 Nomi: *{_esc(_to_latin(pending['name']))}*",
+                    parse_mode="Markdown",
+                )
         except Exception as e:
             await q.edit_message_text(f"❌ Xato yuz berdi:\n{e}")
         return
@@ -1884,14 +2039,20 @@ async def _show_product_edit_card(target_msg, ctx: ContextTypes.DEFAULT_TYPE, pr
     else:
         await target_msg.reply_text(text, parse_mode="Markdown", reply_markup=InlineKeyboardMarkup(kb))
 
-async def _reply_stock_check(message, ctx: ContextTypes.DEFAULT_TYPE, query: str):
+async def _reply_stock_check(message, ctx: ContextTypes.DEFAULT_TYPE, query: str, wait_msg=None):
     """Umumiy ombor bo'yicha mahsulot qoldig'i va narxini tekshirish + tahrirlash tugmalari."""
-    wait_msg = await message.reply_text("🔎 Umumiy ombordan qidirilmoqda...")
-    items = await search_products(query, limit=12)
-    if not items and query.isdigit():
+    if wait_msg is None:
+        wait_msg = await message.reply_text("🔎 Umumiy ombordan qidirilmoqda...")
+    else:
+        await wait_msg.edit_text(f"🔎 `{_esc(query)}` bo'yicha ombordan qidirilmoqda...", parse_mode="Markdown")
+
+    items = []
+    if query.isdigit():
         one = await find_by_barcode(query)
         if one:
             items = [one]
+    if not items:
+        items = await search_products(query, limit=12)
 
     if not items:
         await wait_msg.edit_text(
@@ -2173,6 +2334,19 @@ async def _handle_chatbot(update: Update, ctx: ContextTypes.DEFAULT_TYPE, text: 
             "page":  0,
         }
         await _render_product_browser(wait_m, ctx, page=0, edit=True)
+        return
+
+    if action == "create_supplier":
+        sname = (intent.get("name") or "").strip()
+        phone = (intent.get("phone") or "").strip()
+        await _ask_create_supplier(update.message, ctx, sname, phone)
+        history.append(f"Bot: asked confirm create supplier {sname}")
+        return
+
+    if action == "create_category":
+        cname = (intent.get("name") or "").strip()
+        await _ask_create_category(update.message, ctx, cname)
+        history.append(f"Bot: asked confirm create category {cname}")
         return
 
     if action == "check_plu":
@@ -2903,9 +3077,11 @@ async def post_init(app: Application):
         BotCommand("stock",      "Umumiy ombor qoldig'i va narxi"),
         BotCommand("price",      "Kelish va sotish narxini ko'rish"),
         BotCommand("plu",        "PLU raqamlarini filtrlash va tahrirlash"),
-        BotCommand("categories", "Kategoriya bo'yicha filtrlash"),
-        BotCommand("suppliers",  "Taminotchi bo'yicha filtrlash"),
-        BotCommand("status",     "Bito.uz ulanish holati"),
+        BotCommand("categories",  "Kategoriya bo'yicha filtrlash"),
+        BotCommand("suppliers",   "Taminotchi bo'yicha filtrlash"),
+        BotCommand("newsupplier", "Yangi taminotchi yaratish"),
+        BotCommand("newcategory", "Yangi kategoriya yaratish"),
+        BotCommand("status",      "Bito.uz ulanish holati"),
         BotCommand("setup",      "Tashkilot va ombor IDlari"),
         BotCommand("help",       "Yordam va misollar"),
     ]
@@ -2983,8 +3159,10 @@ def main():
     app.add_handler(CommandHandler("help",       cmd_help))
     app.add_handler(CommandHandler("status",     cmd_status))
     app.add_handler(CommandHandler("setup",      cmd_setup))
-    app.add_handler(CommandHandler("suppliers",  cmd_suppliers))
-    app.add_handler(CommandHandler("categories", cmd_categories))
+    app.add_handler(CommandHandler("suppliers",   cmd_suppliers))
+    app.add_handler(CommandHandler("categories",  cmd_categories))
+    app.add_handler(CommandHandler("newsupplier", cmd_newsupplier))
+    app.add_handler(CommandHandler("newcategory", cmd_newcategory))
     app.add_handler(CommandHandler("stock",      cmd_stock))
     app.add_handler(CommandHandler("price",      cmd_price))
     app.add_handler(CommandHandler("plu",        cmd_plu))
