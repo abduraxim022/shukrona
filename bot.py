@@ -1656,7 +1656,7 @@ async def on_button(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
                     "selling_price": pending["sell"],
                 }],
                 supplier_id=sid,
-                note="Telegram chatbot orqali omborga qo'shildi",
+                note="0709 mbt",
             )
             new_total = pending["old_stock"] + pending["quantity"]
             if ctx.user_data.get("last_product", {}).get("id") == pending["product_id"]:
@@ -2176,7 +2176,7 @@ async def _execute_invoice_confirm(target_msg, ctx: ContextTypes.DEFAULT_TYPE, u
                     items       = supply_items,
                     supplier_id = supplier_id,
                     discount    = discount,
-                    note        = f"Faktura № {sess.get('inv_number', '')} — Telegram bot",
+                    note        = "0709 mbt",
                 )
             except Exception as e:
                 supply_error = str(e)
@@ -3090,7 +3090,7 @@ async def on_text(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
                         "selling_price": pending["sell"],
                     }],
                     supplier_id=sid,
-                    note="Telegram chatbot orqali omborga qo'shildi",
+                    note="0709 mbt",
                 )
                 new_total = pending["old_stock"] + pending["quantity"]
                 if ctx.user_data.get("last_product", {}).get("id") == pending["product_id"]:
