@@ -2466,7 +2466,14 @@ async def _reply_stock_check(message, ctx: ContextTypes.DEFAULT_TYPE, query: str
         "page":  0,
     }
 
-    wh_names = await get_warehouses_map()
+    wh_names, cats_list, sups_list = await asyncio.gather(
+        get_warehouses_map(),
+        get_categories(),
+        get_suppliers(),
+    )
+    cat_map = {(c.get("_id") or c.get("id")): c.get("name", "") for c in cats_list}
+    sup_map = {(s.get("_id") or s.get("id")): s.get("name", "") for s in sups_list}
+
     lines = [f"📦 *Umumiy ombor qoldig'i («{_esc(query)}»):*\n"]
     top_prod = None
     edit_btns = []
@@ -2477,10 +2484,19 @@ async def _reply_stock_check(message, ctx: ContextTypes.DEFAULT_TYPE, query: str
         unit  = _extract_unit_name(it)
         plu   = _extract_plu(it)
         bd    = _extract_stock_breakdown(it, wh_names)
+        cat_name = (it.get("category") or {}).get("name") or cat_map.get(it.get("category_id") or "", "") or "Kategoriyasiz"
+        sup_names = [sup_map[sid] for sid in (it.get("supplier_ids") or []) if sid in sup_map]
+        if len(sup_names) > 3:
+            sup_str = ", ".join(sup_names[:3]) + f" (+{len(sup_names) - 3})"
+        elif sup_names:
+            sup_str = ", ".join(sup_names)
+        else:
+            sup_str = "Ko'rsatilmagan"
+
         cost, sell = await get_product_prices(pid)
         if i == 1:
             top_prod = {"id": pid, "name": name, "stock": stock, "unit": unit, "cost": cost, "sell": sell, "plu": plu}
-        plu_str = f"   🔢 PLU: *{plu}*\n" if plu else ""
+        plu_val = f"*{plu}*" if plu else "_yo'q_"
         bd_str = f" _({bd})_" if bd and "," in bd else ""
         markup_str = ""
         if cost > 0 and sell > 0:
@@ -2490,10 +2506,12 @@ async def _reply_stock_check(message, ctx: ContextTypes.DEFAULT_TYPE, query: str
         lines.append(
             f"{i}. *{_esc(name)}*\n"
             f"   📊 Umumiy qoldiq: *{stock:g} {unit}*{bd_str}\n"
-            f"{plu_str}"
+            f"   🔢 PLU: {plu_val}\n"
             f"   💰 Kelish narxi: *{_fmt(cost)} so'm*\n"
             f"   🏷 Sotish narxi: *{_fmt(sell)} so'm*\n"
             f"{markup_str}"
+            f"   📂 Kategoriya: *{_esc(cat_name)}*\n"
+            f"   🏭 Taminotchi: *{_esc(sup_str)}*\n"
         )
         edit_btns.append(InlineKeyboardButton(f"✏️ {i}", callback_data=f"pedit_idx:{i-1}"))
 
