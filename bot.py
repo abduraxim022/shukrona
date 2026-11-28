@@ -322,8 +322,14 @@ def _update_cached_product(updated: dict):
             return
     _products_cache.insert(0, updated)
 
-async def find_plu_products(query: str = "", limit: int = 200, latest: bool = False) -> list[dict]:
-    """PLU bo'yicha yoki nom bo'yicha (katta/kichik, o/o' farqsiz) PLU li mahsulotlarni topish."""
+async def find_plu_products(
+    query: str = "",
+    limit: int = 200,
+    latest: bool = False,
+    plu_min: Optional[int] = None,
+    plu_max: Optional[int] = None,
+) -> list[dict]:
+    """PLU bo'yicha, oraliq (300-400) bo'yicha yoki nom bo'yicha PLU li mahsulotlarni topish."""
     all_prods = await get_all_products_cached()
 
     if latest:
@@ -349,6 +355,26 @@ async def find_plu_products(query: str = "", limit: int = 200, latest: bool = Fa
         return plu_items[:limit]
 
     q = (query or "").strip()
+    if plu_min is None and plu_max is None and q:
+        m_rng = re.match(r"^(\d+)\s*(?:-|–|dan)\s*(\d+)(?:\s*gacha)?$", q.lower())
+        if m_rng:
+            plu_min, plu_max = int(m_rng.group(1)), int(m_rng.group(2))
+
+    if plu_min is not None or plu_max is not None:
+        lo = plu_min if plu_min is not None else 0
+        hi = plu_max if plu_max is not None else 10**9
+        if lo > hi:
+            lo, hi = hi, lo
+        ranged = []
+        for it in all_prods:
+            p_str = _extract_plu(it)
+            if p_str.isdigit():
+                p_val = int(p_str)
+                if lo <= p_val <= hi:
+                    ranged.append((p_val, it))
+        ranged.sort(key=lambda x: x[0])
+        return [x[1] for x in ranged[:limit]]
+
     qn = _norm_search(q)
 
     if q and q.isdigit():
@@ -906,8 +932,11 @@ Foydalanuvchi xabari: "{user_text}"
 
 FAQAT quyidagi JSON formatlaridan birini qaytaring:
 
-1) Agar foydalanuvchi mahsulotning PLU kodini so'rasa yoki PLU raqamlarini chiqarishni so'rasa ("olma plu nechchi", "318 plu qaysi mahsulot", "plu raqamlarini chiqar", "tarozi kodlari"):
-{{"action": "check_plu", "query": "mahsulot nomi yoki PLU raqami (umumiy ro'yxat bo'lsa bo'sh qoldiring)"}}
+1) Agar foydalanuvchi mahsulotning PLU kodini so'rasa yoki PLU raqamlarini chiqarishni so'rasa:
+- Oddiy so'rov ("olma plu nechchi", "318 plu qaysi mahsulot", "plu raqamlarini chiqar", "tarozi kodlari"):
+  {{"action": "check_plu", "query": "mahsulot nomi yoki PLU raqami (umumiy ro'yxat bo'lsa bo'sh qoldiring)"}}
+- Ma'lum oraliqdagi PLU lar ("300 dan 400 gacha bolgan plularni chiqar", "100-200 plu kodlar"):
+  {{"action": "check_plu", "min_plu": 300, "max_plu": 400}}
 
 2) Agar foydalanuvchi mahsulot qoldig'i, kelish narxi (tannarxi), sotish narxi yoki bormi-yo'qligini so'rasa ("non nechta bor", "baranki narxi qancha", "chupa chups kelish va sotish narxi nechchi", "shuni narxi qancha", "olma bormi"):
 {{"action": "check_stock", "query": "mahsulot nomi lotin yoki asl ko'rinishda (agar 'shuni', 'buni' desa oxirgi ko'rilgan mahsulot nomini yozing)"}}
@@ -2525,13 +2554,22 @@ async def _reply_stock_check(message, ctx: ContextTypes.DEFAULT_TYPE, query: str
 
     await wait_msg.edit_text("\n".join(lines), parse_mode="Markdown", reply_markup=InlineKeyboardMarkup(kb))
 
-async def _reply_plu_check(message, ctx: ContextTypes.DEFAULT_TYPE, query: str = "", latest: bool = False, count: int = 20):
+async def _reply_plu_check(
+    message,
+    ctx: ContextTypes.DEFAULT_TYPE,
+    query: str = "",
+    latest: bool = False,
+    count: int = 20,
+    plu_min: Optional[int] = None,
+    plu_max: Optional[int] = None,
+):
     """Mahsulot PLU raqamlarini filtrlash va tahrirlash tugmalari bilan chiqarish."""
     wait_msg = await message.reply_text("🔎 PLU raqamlari yuklanmoqda...")
-    items = await find_plu_products(query, limit=(count if latest else 200), latest=latest)
+    items = await find_plu_products(query, limit=(count if latest else 200), latest=latest, plu_min=plu_min, plu_max=plu_max)
     if not items:
+        lbl = f"{plu_min}–{plu_max}" if (plu_min is not None or plu_max is not None) else (query or "Mahsulotlar")
         await wait_msg.edit_text(
-            f"😕 *{_esc(query or 'Mahsulotlar')}* bo'yicha PLU raqami topilmadi.",
+            f"😕 *{_esc(lbl)}* bo'yicha PLU raqami topilmadi.",
             parse_mode="Markdown",
         )
         return
@@ -2546,6 +2584,8 @@ async def _reply_plu_check(message, ctx: ContextTypes.DEFAULT_TYPE, query: str =
 
     if latest:
         title = f"🆕 *Eng oxirgi qo'shilgan PLU kodlari ({len(items)} ta)*"
+    elif plu_min is not None or plu_max is not None:
+        title = f"🔢 *PLU oralig'i ({plu_min if plu_min is not None else 0}–{plu_max if plu_max is not None else '∞'})*"
     elif query:
         title = f"🔢 *PLU filtri («{_esc(query)}»)*"
     else:
@@ -2565,6 +2605,9 @@ def _local_chat_fallback(text: str) -> Optional[dict]:
     if "plu" in low:
         if any(w in low for w in ("oxirgi", "yangi", "so'nggi", "songgi")):
             return {"action": "latest_plu", "count": 20}
+        m_rng = re.search(r"(\d+)\s*(?:dan|-|–)\s*(\d+)", low)
+        if m_rng:
+            return {"action": "check_plu", "min_plu": int(m_rng.group(1)), "max_plu": int(m_rng.group(2))}
         q = re.sub(r"\b(plu|kodi|raqami|raqamlari|raqamlarini|nechchi|nima|qaysi|mahsulot|chiqar|ber|menga)\b", "", low).strip()
         return {"action": "check_plu", "query": q}
     m_add = re.search(r"(.+?)\s+(?:ga\s+)?(\d+(?:[.,]\d+)?)\s*(?:ta|dona|kg)?\s*qo'?sh", low)
@@ -2872,8 +2915,10 @@ async def _handle_chatbot(update: Update, ctx: ContextTypes.DEFAULT_TYPE, text: 
 
     if action == "check_plu":
         query = (intent.get("query") or "").strip()
-        await _reply_plu_check(update.message, ctx, query)
-        history.append(f"Bot: checked PLU for {query}")
+        min_plu = int(intent["min_plu"]) if intent.get("min_plu") is not None else None
+        max_plu = int(intent["max_plu"]) if intent.get("max_plu") is not None else None
+        await _reply_plu_check(update.message, ctx, query, plu_min=min_plu, plu_max=max_plu)
+        history.append(f"Bot: checked PLU for {query or f'{min_plu}-{max_plu}'}")
         return
 
     if action == "check_stock":
