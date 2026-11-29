@@ -1,5 +1,5 @@
-import { useEffect, useState } from 'react';
-import { Bot, FileText, Lock, LogOut, Package, PlusCircle, Store } from 'lucide-react';
+import { useEffect, useRef, useState } from 'react';
+import { Bot, FileText, Lock, LogOut, Package, PlusCircle, RefreshCw, Store } from 'lucide-react';
 import { apiFetch, setToken } from './api';
 import type { MetaData } from './api';
 import { Button } from './components/ui/button';
@@ -18,6 +18,9 @@ export default function App() {
   const [pinErr, setPinErr] = useState('');
   const [tab, setTab] = useState<Tab>('warehouse');
   const [meta, setMeta] = useState<MetaData | null>(null);
+  const [pullDist, setPullDist] = useState(0);
+  const [refreshing, setRefreshing] = useState(false);
+  const touchStartY = useRef<number | null>(null);
 
   async function checkAuth() {
     try {
@@ -110,8 +113,49 @@ export default function App() {
     { id: 'chat', label: 'AI Chat', icon: Bot },
   ];
 
+  function onTouchStart(e: React.TouchEvent) {
+    if (window.scrollY > 0 || tab === 'chat') {
+      touchStartY.current = null;
+      return;
+    }
+    touchStartY.current = e.touches[0]?.clientY ?? null;
+  }
+
+  function onTouchMove(e: React.TouchEvent) {
+    if (touchStartY.current === null || window.scrollY > 0) return;
+    const dy = (e.touches[0]?.clientY ?? 0) - touchStartY.current;
+    if (dy > 10) setPullDist(Math.min(90, dy * 0.55));
+    else setPullDist(0);
+  }
+
+  function onTouchEnd() {
+    if (pullDist >= 64 && !refreshing) {
+      setRefreshing(true);
+      window.location.reload();
+    }
+    touchStartY.current = null;
+    setPullDist(0);
+  }
+
   return (
-    <div className="min-h-dvh flex flex-col pb-[calc(64px+env(safe-area-inset-bottom))]">
+    <div
+      className="min-h-dvh flex flex-col pb-[calc(64px+env(safe-area-inset-bottom))]"
+      onTouchStart={onTouchStart}
+      onTouchMove={onTouchMove}
+      onTouchEnd={onTouchEnd}
+    >
+      {(pullDist > 12 || refreshing) && (
+        <div
+          className="fixed top-14 inset-x-0 z-50 flex justify-center pointer-events-none"
+          style={{ transform: `translateY(${Math.max(0, pullDist - 24)}px)` }}
+        >
+          <div className="rounded-full border border-zinc-200 bg-white px-3 py-1.5 text-xs font-medium text-zinc-700 shadow-sm flex items-center gap-1.5">
+            <RefreshCw className={`h-3.5 w-3.5 ${refreshing || pullDist >= 64 ? 'animate-spin' : ''}`} />
+            <span>{refreshing || pullDist >= 64 ? 'Yangilanmoqda...' : 'Yangilash uchun torting'}</span>
+          </div>
+        </div>
+      )}
+
       <header className="sticky top-0 z-30 border-b border-zinc-200 bg-white/90 backdrop-blur-md">
         <div className="max-w-5xl mx-auto px-3 sm:px-4 h-14 flex items-center justify-between gap-3">
           <div className="flex items-center gap-2.5 min-w-0">
@@ -125,9 +169,14 @@ export default function App() {
               </div>
             </div>
           </div>
-          <Button variant="ghost" size="sm" onClick={handleLogout} title="Chiqish">
-            <LogOut className="h-4 w-4" />
-          </Button>
+          <div className="flex items-center gap-1">
+            <Button variant="ghost" size="sm" onClick={() => window.location.reload()} title="Yangilash">
+              <RefreshCw className="h-4 w-4" />
+            </Button>
+            <Button variant="ghost" size="sm" onClick={handleLogout} title="Chiqish">
+              <LogOut className="h-4 w-4" />
+            </Button>
+          </div>
         </div>
       </header>
 
