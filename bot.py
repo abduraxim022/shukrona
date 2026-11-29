@@ -539,11 +539,22 @@ async def search_products(query: str, limit: int = 30) -> list[dict]:
 
 async def get_products_by_category(cat_id: str, limit: int = 200) -> list[dict]:
     try:
-        d = await _post("/product/get-paging", {"page": 1, "limit": limit, "category_id": cat_id})
-        return d.get("data", {}).get("data", [])
+        per_page = min(limit, 200)
+        out = []
+        page = 1
+        while len(out) < limit:
+            d = await _post("/product/get-paging", {"page": page, "limit": per_page, "category_id": cat_id})
+            data = d.get("data", {})
+            batch = data.get("data", [])
+            total = int(data.get("total", len(batch)) or 0)
+            out.extend(batch)
+            if not batch or len(out) >= total or page >= 15:
+                break
+            page += 1
+        return out[:limit]
     except Exception:
         all_prods = await get_all_products_cached()
-        return [p for p in all_prods if p.get("category_id") == cat_id][:limit]
+        return [p for p in all_prods if (p.get("category_id") or (p.get("category") or {}).get("_id")) == cat_id][:limit]
 
 async def get_products_by_supplier(sup_id: str, limit: int = 200) -> list[dict]:
     all_prods = await get_all_products_cached()

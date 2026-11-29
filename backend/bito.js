@@ -456,13 +456,23 @@ export async function findPluProducts({ query = '', limit = 60, latest = false, 
   return all.filter((it) => normSearch(it.name || '').includes(qn) || extractPlu(it).includes(q)).slice(0, limit);
 }
 
-export async function getProductsByCategory(catId, limit = 100) {
+export async function getProductsByCategory(catId, limit = 1000) {
   try {
-    const d = await bitoPost('/product/get-paging', { page: 1, limit, category_id: catId });
-    return d?.data?.data || [];
+    const perPage = Math.min(limit, 200);
+    const out = [];
+    let page = 1;
+    while (out.length < limit) {
+      const d = await bitoPost('/product/get-paging', { page, limit: perPage, category_id: catId });
+      const batch = d?.data?.data || [];
+      const total = Number(d?.data?.total || batch.length);
+      out.push(...batch);
+      if (!batch.length || out.length >= total || page >= 15) break;
+      page++;
+    }
+    return out.slice(0, limit);
   } catch {
     const all = await getAllProductsCached();
-    return all.filter((p) => p.category_id === catId).slice(0, limit);
+    return all.filter((p) => (p.category_id || p.category?._id) === catId).slice(0, limit);
   }
 }
 
