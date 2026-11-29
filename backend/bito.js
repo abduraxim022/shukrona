@@ -1,0 +1,598 @@
+const BITO_BASE = 'https://api.bito.uz/integration-api/integration/api/v2';
+
+export const BITO_API_KEY = process.env.BITO_API_KEY || '';
+export const ORG_ID = (process.env.BITO_ORG_ID || '').trim() || '6ad0a7e7fc250673acd1a025';
+export const WAREHOUSE_ID = (process.env.BITO_WAREHOUSE_ID || '').trim() || '6ad0a823e8a06e5f36fb201c';
+export const CURRENCY_ID = (process.env.BITO_CURRENCY_ID || '').trim() || '6a0c2f1eda5d468be5c14c41';
+export const RESPONSIBLE_ID = (process.env.BITO_RESPONSIBLE_ID || '').trim() || '6a952ce6bbcbe784b6f8b868';
+export const PRICE_ID = (process.env.BITO_PRICE_ID || '').trim() || '6a0c3166f4fa2e6276a82259';
+export const PLU_FIELD_ID = '6a8a8027c6a65ff7396f2f65';
+
+const CYR_TO_LAT = {
+  а: 'a', б: 'b', в: 'v', г: 'g', д: 'd', е: 'e', ё: 'yo',
+  ж: 'j', з: 'z', и: 'i', й: 'y', к: 'k', л: 'l', м: 'm',
+  н: 'n', о: 'o', п: 'p', р: 'r', с: 's', т: 't', у: 'u',
+  ф: 'f', х: 'x', ц: 'ts', ч: 'ch', ш: 'sh', щ: 'sh',
+  ъ: '', ы: 'i', ь: '', э: 'e', ю: 'yu', я: 'ya',
+  ў: "o'", қ: 'q', ғ: "g'", ҳ: 'h',
+  А: 'A', Б: 'B', В: 'V', Г: 'G', Д: 'D', Е: 'E', Ё: 'Yo',
+  Ж: 'J', З: 'Z', И: 'I', Й: 'Y', К: 'K', Л: 'L', М: 'M',
+  Н: 'N', О: 'O', П: 'P', Р: 'R', С: 'S', Т: 'T', У: 'U',
+  Ф: 'F', Х: 'X', Ц: 'Ts', Ч: 'Ch', Ш: 'Sh', Щ: 'Sh',
+  Ъ: '', Ы: 'I', Ь: '', Э: 'E', Ю: 'Yu', Я: 'Ya',
+  Ў: "O'", Қ: 'Q', Ғ: "G'", Ҳ: 'H',
+};
+
+export function toLatin(text) {
+  if (!text) return '';
+  return [...String(text)].map((ch) => CYR_TO_LAT[ch] ?? ch).join('').trim();
+}
+
+export function normSearch(text) {
+  if (!text) return '';
+  let s = toLatin(text).toLowerCase();
+  for (const ch of ["'", '’', '‘', 'ʻ', '`', 'ʼ', 'ˈ', '"', '-', '_']) {
+    s = s.split(ch).join('');
+  }
+  return s.split(/\s+/).filter(Boolean).join(' ');
+}
+
+const UNIT_STOPWORDS = new Set(['kg', 'gr', 'g', 'ml', 'l', 'litr', 'dona', 'ta', 'sht', 'up', 'pachka']);
+
+function fuzzyTokens(normText) {
+  let s = normText.replace(/(\d)([a-z])/g, '$1 $2').replace(/([a-z])(\d)/g, '$1 $2');
+  const allToks = s.split(/[^a-z0-9]+/).filter((w) => w.length >= 2);
+  const coreToks = allToks.filter((w) => !UNIT_STOPWORDS.has(w) && !/^\d+$/.test(w));
+  return { allToks, coreToks: coreToks.length ? coreToks : allToks };
+}
+
+function similarity(a, b) {
+  if (a === b) return 1;
+  if (!a.length || !b.length) return 0;
+  // Levenshtein-based ratio
+  const dp = Array.from({ length: a.length + 1 }, () => new Array(b.length + 1).fill(0));
+  for (let i = 0; i <= a.length; i++) dp[i][0] = i;
+  for (let j = 0; j <= b.length; j++) dp[0][j] = j;
+  for (let i = 1; i <= a.length; i++) {
+    for (let j = 1; j <= b.length; j++) {
+      const cost = a[i - 1] === b[j - 1] ? 0 : 1;
+      dp[i][j] = Math.min(dp[i - 1][j] + 1, dp[i][j - 1] + 1, dp[i - 1][j - 1] + cost);
+    }
+  }
+  const dist = dp[a.length][b.length];
+  return 1 - dist / Math.max(a.length, b.length);
+}
+
+export function fuzzyMatchScore(qn, nameN) {
+  if (!qn || !nameN) return 0;
+  if (qn === nameN) return 5.0;
+  if (nameN.startsWith(qn)) return 4.2;
+  if (nameN.includes(qn)) return 3.6;
+  const qWords = qn.split(' ').filter((w) => w.length >= 2);
+  if (qWords.length && qWords.every((w) => nameN.includes(w))) return 3.0;
+
+  const { allToks: qAll, coreToks: qCore } = fuzzyTokens(qn);
+  const { allToks: nAll, coreToks: nCore } = fuzzyTokens(nameN);
+  if (!qCore.length || !nCore.length) return 0;
+
+  const matchedScores = [];
+  for (const qt of qCore) {
+    let best = 0;
+    for (const nt of nCore) {
+      let r = 0;
+      if (qt === nt) r = 1.0;
+      else if (qt.length >= 3 && nt.length >= 3 && (nt.includes(qt) || qt.includes(nt))) r = 0.9;
+      else r = similarity(qt, nt);
+      if (r > best) best = r;
+    }
+    if (best >= 0.72) matchedScores.push(best);
+  }
+  if (!matchedScores.length) return 0;
+
+  const covQ = matchedScores.length / qCore.length;
+  const covN = matchedScores.length / nCore.length;
+  if (qCore.length === 1) {
+    if (matchedScores[0] < 0.78) return 0;
+  } else {
+    if (matchedScores.length < 2 && covQ < 0.5) return 0;
+    if (Math.max(covQ, covN) < 0.45) return 0;
+  }
+
+  const overall = similarity([...qAll].sort().join(' '), [...nAll].sort().join(' '));
+  const avgTok = matchedScores.reduce((s, v) => s + v, 0) / matchedScores.length;
+  return 1.0 + covQ + 0.5 * avgTok + 0.4 * overall;
+}
+
+// ── HTTP helpers ──
+function headers() {
+  return { 'api-key': BITO_API_KEY, 'Content-Type': 'application/json' };
+}
+
+export async function bitoPost(path, body) {
+  const res = await fetch(`${BITO_BASE}${path}`, {
+    method: 'POST',
+    headers: headers(),
+    body: JSON.stringify(body),
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    throw new Error(`Bito ${res.status}: ${data.message || ''} (${data.data || ''})`);
+  }
+  return data;
+}
+
+export async function bitoGet(path) {
+  const res = await fetch(`${BITO_BASE}${path}`, { headers: headers() });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    throw new Error(`Bito ${res.status}: ${data.message || ''}`);
+  }
+  return data;
+}
+
+export async function bitoPut(path, body) {
+  const res = await fetch(`${BITO_BASE}${path}`, {
+    method: 'PUT',
+    headers: headers(),
+    body: JSON.stringify(body),
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    throw new Error(`Bito ${res.status}: ${data.message || ''} (${data.data || ''})`);
+  }
+  return data;
+}
+
+// ── Caches ──
+let categoriesCache = [];
+let warehousesCache = {};
+let priceIdsCache = {};
+let productsCache = [];
+let productsCacheTs = 0;
+
+export function invalidateProductsCache() {
+  productsCacheTs = 0;
+}
+
+export async function getUnits() {
+  return (await bitoGet('/units-of-measure/get-all')).data || [];
+}
+
+export function unitMap(units) {
+  const map = {};
+  for (const u of units) {
+    for (const k of [u.name || '', u.short_name || '']) {
+      if (k) map[k.toLowerCase()] = u._id || u.id;
+    }
+  }
+  return map;
+}
+
+export async function getCategories() {
+  if (categoriesCache.length) return categoriesCache;
+  const d = await bitoPost('/category/get-paging', { page: 1, limit: 200 });
+  categoriesCache = d?.data?.data || [];
+  return categoriesCache;
+}
+
+export async function getSuppliers(search = '') {
+  if (search) {
+    const d = await bitoPost('/supplier/get-paging', { page: 1, limit: 200, search });
+    return d?.data?.data || [];
+  }
+  const all = [];
+  let page = 1;
+  while (true) {
+    const d = await bitoPost('/supplier/get-paging', { page, limit: 200 });
+    const batch = d?.data?.data || [];
+    const total = Number(d?.data?.total || batch.length);
+    all.push(...batch);
+    if (!batch.length || all.length >= total || page >= 10) break;
+    page++;
+  }
+  return all;
+}
+
+export async function getWarehousesMap() {
+  if (Object.keys(warehousesCache).length) return warehousesCache;
+  const list = (await bitoPost('/warehouse/get-all', {})).data || [];
+  const map = {};
+  for (const w of list) {
+    const wid = w._id || w.id;
+    if (wid) map[wid] = w.name || wid;
+  }
+  warehousesCache = map;
+  return map;
+}
+
+export async function getPriceIds() {
+  if (Object.keys(priceIdsCache).length) return priceIdsCache;
+  const list = (await bitoGet('/price/get-all')).data || [];
+  const res = {};
+  for (const p of list) {
+    const pid = p._id || p.id;
+    const pname = (p.name || '').toLowerCase();
+    if (['tannarx', 'kelish', 'zakup', 'cost', 'приход'].some((w) => pname.includes(w))) res.tannarx = pid;
+    else if (['sotuv', 'sotish', 'rozn', 'продаж', 'asosiy'].some((w) => pname.includes(w))) res.sotuv = pid;
+  }
+  if (!res.tannarx && PRICE_ID) res.tannarx = PRICE_ID;
+  if (!res.sotuv && list.length) {
+    for (const p of list) {
+      const pid = p._id || p.id;
+      if (pid !== res.tannarx) { res.sotuv = pid; break; }
+    }
+  }
+  priceIdsCache = res;
+  return res;
+}
+
+export async function getProductPrices(productId) {
+  let cost = 0, sell = 0;
+  try {
+    const pids = await getPriceIds();
+    const d = await bitoPost('/product-price/get-paging', { page: 1, limit: 20, product_id: productId });
+    for (const row of d?.data?.data || []) {
+      const rpid = row.price_id || row.price?._id || '';
+      const amt = Number(row.amount || 0);
+      if (rpid === pids.tannarx) cost = amt;
+      else if (rpid === pids.sotuv) sell = amt;
+      else if (cost === 0 && amt > 0) cost = amt;
+    }
+  } catch {}
+  return { cost, sell };
+}
+
+export async function getAllProductsCached() {
+  const now = Date.now();
+  if (productsCache.length && now - productsCacheTs < 600_000) return productsCache;
+  const first = await bitoPost('/product/get-paging', { page: 1, limit: 200 });
+  const batch1 = first?.data?.data || [];
+  const total = Number(first?.data?.total || batch1.length);
+  const all = [...batch1];
+  const pages = Math.min(30, Math.ceil(total / 200));
+  if (pages >= 2) {
+    const rest = await Promise.all(
+      Array.from({ length: pages - 1 }, (_, i) =>
+        bitoPost('/product/get-paging', { page: i + 2, limit: 200 }).then((r) => r?.data?.data || []).catch(() => [])
+      )
+    );
+    for (const b of rest) all.push(...b);
+  }
+  productsCache = all;
+  productsCacheTs = Date.now();
+  return all;
+}
+
+export function extractStock(item) {
+  const whs = item.warehouses;
+  if (Array.isArray(whs) && whs.length) {
+    return whs.reduce((s, w) => s + Number(w.amount || w.quantity || w.stock || 0), 0);
+  }
+  return Number(item.amount || item.quantity || item.stock || 0);
+}
+
+export function extractStockBreakdown(item, whNames) {
+  const whs = item.warehouses || [];
+  const parts = [];
+  for (const w of whs) {
+    const qty = Number(w.amount || w.quantity || w.stock || 0);
+    if (qty !== 0) {
+      const wid = w.warehouse_id || w.warehouse?._id || '';
+      parts.push(`${whNames[wid] || 'Ombor'}: ${qty}`);
+    }
+  }
+  return parts.join(', ');
+}
+
+export function extractUnitName(item) {
+  return item.measure?.short_name || item.measure?.name || 'dona';
+}
+
+export function extractPlu(item) {
+  for (const cf of item.custom_fields || []) {
+    if (cf._id === PLU_FIELD_ID || String(cf.name || '').toLowerCase().includes('plu')) {
+      const v = cf.value;
+      if (v !== null && v !== undefined && String(v).trim() !== '') return String(v).trim();
+    }
+  }
+  return '';
+}
+
+export async function searchProducts(query, limit = 30) {
+  const q = (query || '').trim();
+  if (!q) return [];
+  const qn = normSearch(q);
+  const all = await getAllProductsCached();
+  const scored = [];
+  for (const it of all) {
+    const bc = String(it.barcode || '');
+    if (q === bc) {
+      scored.push({ s: 6.0, it });
+    } else {
+      const sc = fuzzyMatchScore(qn, normSearch(it.name || ''));
+      if (sc > 0) scored.push({ s: sc, it });
+    }
+  }
+  scored.sort((a, b) => b.s - a.s || extractStock(b.it) - extractStock(a.it));
+  return scored.slice(0, limit).map((x) => x.it);
+}
+
+export async function findByBarcode(barcode) {
+  try {
+    const d = await bitoPost('/product/get-by-barcode', { barcode, organization_id: ORG_ID });
+    if (d?.data) return d.data;
+  } catch {}
+  const all = await getAllProductsCached();
+  return all.find((it) => String(it.barcode || '') === barcode) || null;
+}
+
+export async function findByName(name, origName = '') {
+  for (const q of [name, origName]) {
+    if (!q) continue;
+    const items = await searchProducts(q, 10);
+    if (items.length) return items[0];
+  }
+  return null;
+}
+
+export async function findPluProducts({ query = '', limit = 60, latest = false, pluMin = null, pluMax = null } = {}) {
+  const all = await getAllProductsCached();
+  if (latest) {
+    const byId = new Map();
+    try {
+      const d = await bitoPost('/product/get-paging', { page: 1, limit: 50 });
+      for (const it of d?.data?.data || []) {
+        const id = it._id || it.id;
+        if (id) byId.set(id, it);
+      }
+    } catch {}
+    for (const it of all) {
+      const id = it._id || it.id;
+      if (id && !byId.has(id)) byId.set(id, it);
+    }
+    return [...byId.values()]
+      .filter((it) => extractPlu(it))
+      .sort((a, b) => String(b.updated_at || b.created_at || '').localeCompare(String(a.updated_at || a.created_at || '')))
+      .slice(0, limit);
+  }
+
+  let lo = pluMin, hi = pluMax;
+  const q = (query || '').trim();
+  const m = q.toLowerCase().match(/^(\d+)\s*(?:-|–|dan)\s*(\d+)(?:\s*gacha)?$/);
+  if (lo === null && hi === null && m) {
+    lo = Number(m[1]);
+    hi = Number(m[2]);
+  }
+  if (lo !== null || hi !== null) {
+    const a = lo ?? 0, b = hi ?? 1e9;
+    const minV = Math.min(a, b), maxV = Math.max(a, b);
+    return all
+      .filter((it) => {
+        const p = extractPlu(it);
+        return /^\d+$/.test(p) && Number(p) >= minV && Number(p) <= maxV;
+      })
+      .sort((x, y) => Number(extractPlu(x)) - Number(extractPlu(y)))
+      .slice(0, limit);
+  }
+
+  if (q && /^\d+$/.test(q)) {
+    const exact = all.filter((it) => extractPlu(it) === q);
+    if (exact.length) return exact;
+  }
+  const qn = normSearch(q);
+  const pluItems = all.filter((it) => extractPlu(it));
+  if (!qn) return pluItems.slice(0, limit);
+  return all.filter((it) => normSearch(it.name || '').includes(qn) || extractPlu(it).includes(q)).slice(0, limit);
+}
+
+export async function getProductsByCategory(catId, limit = 100) {
+  try {
+    const d = await bitoPost('/product/get-paging', { page: 1, limit, category_id: catId });
+    return d?.data?.data || [];
+  } catch {
+    const all = await getAllProductsCached();
+    return all.filter((p) => p.category_id === catId).slice(0, limit);
+  }
+}
+
+export async function getProductsBySupplier(supId, limit = 100) {
+  const all = await getAllProductsCached();
+  return all.filter((p) => (p.supplier_ids || []).includes(supId)).slice(0, limit);
+}
+
+export function matchCategory(aiCat, categories) {
+  if (!aiCat) return null;
+  const aiN = normSearch(aiCat);
+  return (
+    categories.find((c) => normSearch(c.name) === aiN) ||
+    categories.find((c) => normSearch(c.name).includes(aiN) || aiN.includes(normSearch(c.name))) ||
+    null
+  );
+}
+
+export function matchSupplierByQuery(query, suppliers) {
+  const q = (query || '').trim().toLowerCase();
+  if (!q) return null;
+  const direct = suppliers.find((s) => (s.name || '').toLowerCase().includes(q));
+  if (direct) return direct;
+  const words = q.split(/\W+/).filter((w) => w.length >= 3);
+  let best = null, bestScore = 0;
+  for (const s of suppliers) {
+    const sn = (s.name || '').toLowerCase();
+    const sc = words.filter((w) => sn.includes(w)).length;
+    if (sc > bestScore) { bestScore = sc; best = s; }
+  }
+  return bestScore > 0 ? best : null;
+}
+
+async function getNextSku() {
+  const all = await getAllProductsCached();
+  const used = new Set(all.map((p) => String(p.sku || '').trim()).filter(Boolean));
+  let maxNum = 14540;
+  for (const s of used) {
+    if (/^\d+$/.test(s) && s.length <= 6) maxNum = Math.max(maxNum, Number(s));
+  }
+  let cand = maxNum + 1;
+  while (used.has(String(cand)) && cand <= 999999) cand++;
+  return String(cand);
+}
+
+export async function createProduct({ name, barcode = '', unitId, purchasePrice = 0, sellingPrice = 0, categoryId = null, plu = '' }) {
+  const pids = await getPriceIds();
+  const pricesArr = [];
+  if (pids.tannarx) pricesArr.push({ price_id: pids.tannarx, amount: Number(purchasePrice) });
+  if (pids.sotuv && sellingPrice > 0) pricesArr.push({ price_id: pids.sotuv, amount: Number(sellingPrice) });
+
+  const payload = {
+    name: toLatin(name),
+    measure_id: unitId,
+    barcode: barcode || '',
+    barcodes: barcode ? [{ barcode, is_active: true }] : [],
+    is_product: true,
+    is_semi_product: false,
+    is_material: false,
+    is_marked: false,
+    organizations: ORG_ID ? [{
+      organization_id: ORG_ID,
+      is_available: true,
+      is_available_for_sale: true,
+      ...(pricesArr.length ? { prices: pricesArr } : {}),
+    }] : [],
+  };
+  if (categoryId) payload.category_id = categoryId;
+  if (plu) payload.custom_fields = [{ _id: PLU_FIELD_ID, value: /^\d+$/.test(String(plu).trim()) ? Number(plu) : String(plu).trim() }];
+
+  try {
+    return (await bitoPost('/product/create', payload)).data || {};
+  } catch (e) {
+    if (String(e.message).toLowerCase().includes('sku')) {
+      payload.sku = await getNextSku();
+      return (await bitoPost('/product/create', payload)).data || {};
+    }
+    throw e;
+  }
+}
+
+export async function updateProduct(productId, { newName = null, newPlu = null, newBarcode = null, newCategoryId = null } = {}) {
+  const cur = (await bitoGet(`/product/get-by-id/${productId}`)).data;
+  if (!cur) throw new Error('Mahsulot Bito.uz da topilmadi');
+
+  const orgs = (cur.organizations || []).map((o) => ({
+    organization_id: o.organization_id,
+    is_available: Boolean(o.is_available ?? true),
+    is_available_for_sale: Boolean(o.is_available_for_sale ?? true),
+    max_stock: o.max_stock || 0,
+    yellow_line: o.yellow_line || 0,
+    red_line: o.red_line || 0,
+    standard: o.standard || 0,
+  }));
+
+  const barcodeVal = newBarcode !== null ? newBarcode : (cur.barcode || '');
+  const barcodesVal = newBarcode !== null ? (newBarcode ? [{ barcode: newBarcode, is_active: true }] : []) : (cur.barcodes || []);
+
+  const payload = {
+    _id: productId,
+    name: newName ? toLatin(newName) : (cur.name || ''),
+    sku: cur.sku || '',
+    measure_id: cur.measure?._id || cur.measure_id || '',
+    organizations: orgs,
+    is_semi_product: Boolean(cur.is_semi_product),
+    is_product: Boolean(cur.is_product ?? true),
+    is_material: Boolean(cur.is_material),
+    is_marked: Boolean(cur.is_marked),
+    is_variant: Boolean(cur.is_variant),
+    box_item: cur.box_item || 0,
+    barcode: barcodeVal,
+    barcodes: barcodesVal,
+    supplier_ids: cur.supplier_ids || [],
+  };
+  const catVal = newCategoryId !== null ? newCategoryId : cur.category_id;
+  if (catVal) payload.category_id = catVal;
+  if (cur.warehouse_number) payload.warehouse_number = cur.warehouse_number;
+
+  if (newPlu !== null) {
+    const pluVal = /^\d+$/.test(String(newPlu).trim()) ? Number(newPlu) : String(newPlu).trim();
+    const cfs = (cur.custom_fields || []).filter((cf) => cf._id).map((cf) => ({ ...cf }));
+    const foundCf = cfs.find((cf) => cf._id === PLU_FIELD_ID);
+    if (foundCf) foundCf.value = pluVal;
+    else cfs.push({ _id: PLU_FIELD_ID, value: pluVal });
+    payload.custom_fields = cfs;
+  }
+
+  const res = (await bitoPut('/product/update', payload)).data || {};
+  const refetched = (await bitoGet(`/product/get-by-id/${productId}`)).data || {};
+  invalidateProductsCache();
+  const pluSaved = newPlu !== null ? extractPlu(refetched) === String(newPlu).trim() : true;
+  return { res, pluSaved, refetched };
+}
+
+export async function createSupplier(name, phone = '') {
+  const body = { name: toLatin(name), type: 'natural', organization_ids: [ORG_ID] };
+  if (phone) body.phone_number = phone.trim();
+  return (await bitoPost('/supplier/create', body)).data || {};
+}
+
+export async function updateSupplierName(supplierId, newName) {
+  return (await bitoPost('/supplier/update', { _id: supplierId, name: toLatin(newName) })).data || {};
+}
+
+export async function createCategory(name) {
+  const res = (await bitoPost('/category/create', { name: toLatin(name), organization_ids: [ORG_ID] })).data || {};
+  categoriesCache = [];
+  return res;
+}
+
+export async function createPurchase({ items, supplierId = '', note = '0709 mbt', discount = 0 }) {
+  const pids = await getPriceIds();
+  const sotuvPid = pids.sotuv || pids.tannarx || PRICE_ID;
+
+  let sid = supplierId;
+  if (!sid || sid === 'none') {
+    const sups = await getSuppliers();
+    const noSup = sups.find((s) => normSearch(s.name) === 'taminotchisiz');
+    if (noSup) sid = noSup._id || noSup.id;
+    else {
+      try {
+        const created = await createSupplier('Taminotchisiz');
+        sid = created._id || created.id || '';
+      } catch {}
+    }
+    if (!sid && sups.length) sid = sups[0]._id || sups[0].id || '';
+  }
+
+  const totalRaw = items.reduce((s, it) => s + Number(it.amount || 1) * Number(it.cost || 0), 0);
+  let ratio = 1;
+  let finalNote = note || '0709 mbt';
+  if (discount > 0 && totalRaw > 0) {
+    ratio = Math.max(0, (totalRaw - discount) / totalRaw);
+    finalNote = `${finalNote} (Chegirma: ${Math.round(discount).toLocaleString()} so'm)`;
+  }
+
+  const payload = {
+    organization_id: ORG_ID,
+    warehouse_id: WAREHOUSE_ID,
+    currency_id: CURRENCY_ID,
+    responsible_id: RESPONSIBLE_ID,
+    supplier_id: sid,
+    state: 'done',
+    is_auto_income: true,
+    date: new Date().toISOString().slice(0, 10),
+    orders: [{
+      products: items.map((it) => ({
+        product_id: it.product_id,
+        amount: Number(it.amount || 1),
+        cost: Math.round(Number(it.cost || 0) * ratio * 100) / 100,
+        extra_cost: 0,
+        extra_costs: [],
+        marks: [],
+        prices: sotuvPid && Number(it.selling_price || 0) > 0
+          ? [{ price_id: sotuvPid, amount: Number(it.selling_price) }]
+          : [],
+      })),
+    }],
+    additional_costs: [],
+    note: finalNote,
+  };
+
+  return (await bitoPost('/purchase/create', payload)).data || {};
+}

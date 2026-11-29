@@ -3871,22 +3871,11 @@ async def post_init(app: Application):
     logger.info("📋 Telegram menyu buyruqlari o'rnatildi!")
 
 def _start_health_server():
-    """Render.com Web Service uchun FastAPI + React Web App serverini ishga tushirish."""
+    """Render.com bepul Web Service uchun PORT tinglovchi yengil HTTP server."""
     port_str = os.getenv("PORT", "").strip()
     if not port_str:
         return
     import threading
-    port = int(port_str)
-    try:
-        import uvicorn
-        def _run_uvicorn():
-            uvicorn.run("web_server:app", host="0.0.0.0", port=port, log_level="warning")
-        threading.Thread(target=_run_uvicorn, daemon=True).start()
-        logger.info(f"🌐 Shukrona Web App + API 0.0.0.0:{port} da ishga tushdi")
-        return
-    except Exception as e:
-        logger.warning(f"Uvicorn ishga tushmadi, oddiy health serverga o'tilmoqda: {e}")
-
     from http.server import BaseHTTPRequestHandler, HTTPServer
 
     class _HealthHandler(BaseHTTPRequestHandler):
@@ -3900,6 +3889,7 @@ def _start_health_server():
         def log_message(self, format, *args):
             pass
 
+    port = int(port_str)
     srv = HTTPServer(("0.0.0.0", port), _HealthHandler)
     threading.Thread(target=srv.serve_forever, daemon=True).start()
     logger.info(f"🌐 Render health server 0.0.0.0:{port} da ishga tushdi")

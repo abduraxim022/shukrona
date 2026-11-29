@@ -67,6 +67,7 @@ export interface ChatMessage {
 }
 
 const TOKEN_KEY = 'shukrona_token';
+const API_BASE = (import.meta.env.VITE_API_URL || '').replace(/\/$/, '');
 
 export function getToken(): string {
   return localStorage.getItem(TOKEN_KEY) || '';
@@ -86,7 +87,8 @@ export async function apiFetch<T = any>(path: string, init: RequestInit = {}): P
   if (!(init.body instanceof FormData) && !headers['Content-Type']) {
     headers['Content-Type'] = 'application/json';
   }
-  const res = await fetch(path, { ...init, headers, credentials: 'include' });
+  const url = path.startsWith('http') ? path : `${API_BASE}${path}`;
+  const res = await fetch(url, { ...init, headers, credentials: 'include' });
   if (res.status === 401) {
     setToken('');
     throw new Error('AUTH_REQUIRED');

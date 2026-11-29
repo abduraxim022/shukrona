@@ -1,0 +1,678 @@
+import 'dotenv/config';
+import express from 'express';
+import cors from 'cors';
+import multer from 'multer';
+import crypto from 'crypto';
+import * as bito from './bito.js';
+import * as ai from './ai.js';
+
+const app = express();
+const upload = multer({ storage: multer.memoryStorage() });
+const PORT = Number(process.env.PORT || 3001);
+const WEB_PIN = (process.env.WEB_PIN || '0709').trim() || '0709';
+const SECRET = `${WEB_PIN}:${bito.BITO_API_KEY}`;
+const pendingChat = new Map();
+
+app.use(cors({ origin: true, credentials: true }));
+app.use(express.json({ limit: '10mb' }));
+
+function makeToken() {
+  return crypto.createHmac('sha256', SECRET).update('shukrona-session-v1').digest('hex');
+}
+
+function verifyToken(tok) {
+  if (!tok) return false;
+  const expected = makeToken();
+  if (tok.length !== expected.length) return false;
+  return crypto.timingSafeEqual(Buffer.from(tok), Buffer.from(expected));
+}
+
+function extractToken(req) {
+  const hdr = req.headers['x-auth-token'];
+  if (hdr) return String(hdr);
+  const cookie = req.headers.cookie || '';
+  const m = cookie.match(/shukrona_auth=([^;]+)/);
+  return m ? decodeURIComponent(m[1]) : '';
+}
+
+function requireAuth(req, res, next) {
+  if (!verifyToken(extractToken(req))) {
+    return res.status(401).json({ detail: 'Avval PIN kod bilan kiring' });
+  }
+  next();
+}
+
+async function getMaps() {
+  const [whNames, cats, sups, units] = await Promise.all([
+    bito.getWarehousesMap(),
+    bito.getCategories(),
+    bito.getSuppliers(),
+    bito.getUnits(),
+  ]);
+  const catMap = Object.fromEntries(cats.map((c) => [c._id || c.id, c.name || '']));
+  const supMap = Object.fromEntries(sups.map((s) => [s._id || s.id, s.name || '']));
+  return { whNames, cats, sups, units, catMap, supMap };
+}
+
+async function enrichProduct(it, whNames, catMap, supMap, withPrices = true) {
+  const pid = it._id || it.id || '';
+  const { cost, sell } = withPrices && pid ? await bito.getProductPrices(pid) : { cost: 0, sell: 0 };
+  const catId = it.category_id || it.category?._id || '';
+  const catName = it.category?.name || catMap[catId] || 'Kategoriyasiz';
+  const supIds = it.supplier_ids || [];
+  const supNames = supIds.map((id) => supMap[id]).filter(Boolean);
+  return {
+    id: pid,
+    name: it.name || '',
+    sku: String(it.sku || ''),
+    barcode: String(it.barcode || ''),
+    plu: bito.extractPlu(it),
+    stock: bito.extractStock(it),
+    unit: bito.extractUnitName(it),
+    breakdown: bito.extractStockBreakdown(it, whNames),
+    cost,
+    sell,
+    category_id: catId,
+    category_name: catName,
+    supplier_ids: supIds,
+    supplier_names: supNames,
+  };
+}
+
+// ── Health & Root ──
+app.get('/', (_req, res) => res.json({ status: 'OK', service: 'Shukrona Taminot Node.js API' }));
+app.head('/', (_req, res) => res.status(200).end());
+
+// ── Auth ──
+app.post('/api/auth/login', (req, res) => {
+  const pin = String(req.body?.pin || '').trim();
+  if (pin !== WEB_PIN) return res.status(401).json({ detail: "PIN kod noto'g'ri" });
+  const token = makeToken();
+  res.cookie('shukrona_auth', token, { httpOnly: true, sameSite: 'none', secure: true, maxAge: 30 * 86400 * 1000 });
+  res.json({ ok: true, token });
+});
+
+app.post('/api/auth/logout', (_req, res) => {
+  res.clearCookie('shukrona_auth');
+  res.json({ ok: true });
+});
+
+app.get('/api/auth/check', (req, res) => {
+  res.json({ authenticated: verifyToken(extractToken(req)) });
+});
+
+// ── Meta ──
+app.get('/api/meta', requireAuth, async (_req, res) => {
+  try {
+    const { whNames, cats, sups, units } = await getMaps();
+    res.json({
+      org_id: bito.ORG_ID,
+      warehouse_id: bito.WAREHOUSE_ID,
+      warehouse_name: whNames[bito.WAREHOUSE_ID] || 'Shukrona Premium',
+      categories: cats.map((c) => ({ id: c._id || c.id, name: c.name || '' })),
+      suppliers: sups.map((s) => ({ id: s._id || s.id, name: s.name || '' })),
+      units: units.map((u) => ({ id: u._id || u.id, name: u.name || '', short_name: u.short_name || '' })),
+    });
+  } catch (e) {
+    res.status(500).json({ detail: e.message });
+  }
+});
+
+// ── Products ──
+app.get('/api/products/search', requireAuth, async (req, res) => {
+  try {
+    const q = String(req.query.q || '').trim();
+    if (!q) return res.json({ items: [] });
+    const { whNames, catMap, supMap } = await getMaps();
+    let items = [];
+    if (/^\d+$/.test(q)) {
+      const one = await bito.findByBarcode(q);
+      if (one) items = [one];
+    }
+    if (!items.length) items = await bito.searchProducts(q, 24);
+    const enriched = await Promise.all(items.slice(0, 20).map((it) => enrichProduct(it, whNames, catMap, supMap, true)));
+    res.json({ items: enriched });
+  } catch (e) {
+    res.status(500).json({ detail: e.message });
+  }
+});
+
+app.get('/api/products/by-barcode', requireAuth, async (req, res) => {
+  try {
+    const code = String(req.query.code || '').trim();
+    const it = await bito.findByBarcode(code);
+    if (!it) return res.json({ item: null });
+    const { whNames, catMap, supMap } = await getMaps();
+    res.json({ item: await enrichProduct(it, whNames, catMap, supMap, true) });
+  } catch (e) {
+    res.status(500).json({ detail: e.message });
+  }
+});
+
+app.get('/api/products/by-category', requireAuth, async (req, res) => {
+  try {
+    const cid = String(req.query.category_id || '');
+    const { whNames, catMap, supMap } = await getMaps();
+    const items = await bito.getProductsByCategory(cid, 80);
+    const enriched = await Promise.all(items.map((it) => enrichProduct(it, whNames, catMap, supMap, false)));
+    res.json({ items: enriched });
+  } catch (e) {
+    res.status(500).json({ detail: e.message });
+  }
+});
+
+app.get('/api/products/by-supplier', requireAuth, async (req, res) => {
+  try {
+    const sid = String(req.query.supplier_id || '');
+    const { whNames, catMap, supMap } = await getMaps();
+    const items = await bito.getProductsBySupplier(sid, 80);
+    const enriched = await Promise.all(items.map((it) => enrichProduct(it, whNames, catMap, supMap, false)));
+    res.json({ items: enriched });
+  } catch (e) {
+    res.status(500).json({ detail: e.message });
+  }
+});
+
+app.get('/api/products/plu', requireAuth, async (req, res) => {
+  try {
+    const { whNames, catMap, supMap } = await getMaps();
+    const items = await bito.findPluProducts({
+      query: String(req.query.q || ''),
+      latest: req.query.latest === 'true',
+      pluMin: req.query.min_plu ? Number(req.query.min_plu) : null,
+      pluMax: req.query.max_plu ? Number(req.query.max_plu) : null,
+    });
+    const enriched = await Promise.all(items.slice(0, 40).map((it) => enrichProduct(it, whNames, catMap, supMap, false)));
+    res.json({ items: enriched });
+  } catch (e) {
+    res.status(500).json({ detail: e.message });
+  }
+});
+
+app.post('/api/products/create', requireAuth, async (req, res) => {
+  try {
+    const b = req.body || {};
+    let pid = b.existing_product_id || '';
+    if (!pid) {
+      if (!String(b.name || '').trim()) return res.status(400).json({ detail: "Mahsulot nomi bo'sh" });
+      let unitId = b.unit_id;
+      if (!unitId) {
+        const units = await bito.getUnits();
+        const umap = bito.unitMap(units);
+        unitId = umap.dona || umap['шт'] || units[0]?._id || units[0]?.id || '';
+      }
+      const created = await bito.createProduct({
+        name: b.name.trim(),
+        barcode: String(b.barcode || '').trim(),
+        unitId,
+        purchasePrice: Number(b.purchase_price || 0),
+        sellingPrice: Number(b.selling_price || 0),
+        categoryId: b.category_id || null,
+        plu: String(b.plu || '').trim(),
+      });
+      pid = created._id || created.id || '';
+      if (!pid) return res.status(500).json({ detail: 'Bito mahsulot ID sini qaytarmadi' });
+      bito.invalidateProductsCache();
+    }
+
+    let purchaseId = null;
+    if (Number(b.quantity || 0) > 0) {
+      const pRes = await bito.createPurchase({
+        items: [{
+          product_id: pid,
+          amount: Number(b.quantity),
+          cost: Number(b.purchase_price || 0),
+          selling_price: Number(b.selling_price || 0),
+        }],
+        supplierId: !b.supplier_id || b.supplier_id === 'none' ? '' : b.supplier_id,
+        note: '0709 mbt',
+      });
+      purchaseId = pRes._id || pRes.id || null;
+      bito.invalidateProductsCache();
+    }
+    res.json({ ok: true, product_id: pid, purchase_id: purchaseId });
+  } catch (e) {
+    res.status(500).json({ detail: e.message });
+  }
+});
+
+app.post('/api/products/update', requireAuth, async (req, res) => {
+  try {
+    const b = req.body || {};
+    const out = await bito.updateProduct(b.product_id, {
+      newName: b.new_name ?? null,
+      newPlu: b.new_plu ?? null,
+      newBarcode: b.new_barcode ?? null,
+      newCategoryId: b.new_category_id ?? null,
+    });
+    res.json({ ok: true, plu_saved: out.pluSaved, product: out.refetched });
+  } catch (e) {
+    res.status(500).json({ detail: e.message });
+  }
+});
+
+app.post('/api/products/capitalize', requireAuth, async (req, res) => {
+  try {
+    const b = req.body || {};
+    bito.invalidateProductsCache();
+    let prods = [];
+    if (b.category_id) prods = await bito.getProductsByCategory(b.category_id, 1000);
+    else if (b.supplier_id) prods = await bito.getProductsBySupplier(b.supplier_id, 1000);
+    else prods = await bito.getAllProductsCached();
+
+    const targets = [];
+    for (const p of prods) {
+      const pid = p._id || p.id;
+      const raw = (p.name || '').trim();
+      if (pid && raw && /^[a-zа-яўқғҳ]/.test(raw)) {
+        targets.push({ id: pid, old: raw, new: raw[0].toUpperCase() + raw.slice(1) });
+      }
+    }
+    if (b.dry_run) return res.json({ count: targets.length, preview: targets.slice(0, 15) });
+
+    let ok = 0, failed = 0;
+    for (let i = 0; i < targets.length; i += 5) {
+      await Promise.all(targets.slice(i, i + 5).map(async (t) => {
+        try { await bito.updateProduct(t.id, { newName: t.new }); ok++; } catch { failed++; }
+      }));
+    }
+    bito.invalidateProductsCache();
+    res.json({ ok: true, updated: ok, failed });
+  } catch (e) {
+    res.status(500).json({ detail: e.message });
+  }
+});
+
+// ── Suppliers & Categories ──
+app.post('/api/suppliers/create', requireAuth, async (req, res) => {
+  try {
+    res.json({ ok: true, data: await bito.createSupplier(req.body.name, req.body.phone || '') });
+  } catch (e) {
+    res.status(500).json({ detail: e.message });
+  }
+});
+
+app.post('/api/categories/create', requireAuth, async (req, res) => {
+  try {
+    res.json({ ok: true, data: await bito.createCategory(req.body.name) });
+  } catch (e) {
+    res.status(500).json({ detail: e.message });
+  }
+});
+
+// ── Barcode & Invoice AI ──
+app.post('/api/barcode/scan-image', requireAuth, upload.single('file'), async (req, res) => {
+  try {
+    if (!req.file) return res.status(400).json({ detail: 'Rasm yuklanmadi' });
+    const info = await ai.aiClassifyPhoto(req.file.buffer, req.file.mimetype);
+    const barcode = String(info.barcode || '').replace(/\D/g, '');
+    res.json({ barcode, product_hint: info.product_hint || '' });
+  } catch (e) {
+    res.status(500).json({ detail: e.message });
+  }
+});
+
+app.post('/api/invoice/analyze', requireAuth, upload.single('file'), async (req, res) => {
+  try {
+    if (!req.file) return res.status(400).json({ detail: 'Rasm yuklanmadi' });
+    const result = await ai.aiReadInvoice(req.file.buffer, req.file.mimetype);
+    const products = result.products || [];
+    if (!products.length) return res.json({ products: [], suggested_suppliers: [], invoice_number: '', supplier_hint: '' });
+
+    const [unitsList, cats, sups] = await Promise.all([bito.getUnits(), bito.getCategories(), bito.getSuppliers()]);
+    const umap = bito.unitMap(unitsList);
+    const donaId = umap.dona || umap['шт'] || unitsList[0]?._id || unitsList[0]?.id || '';
+    const kgId = umap.kg || umap['кг'];
+    const litrId = umap.litr || umap['л'] || umap.l;
+
+    const enriched = [];
+    for (const p of products) {
+      const latinName = bito.toLatin(p.name || '');
+      const origName = p.original_name || '';
+      const bc = String(p.barcode || '').trim();
+
+      const candidates = [];
+      if (bc) {
+        const ex = await bito.findByBarcode(bc);
+        if (ex) candidates.push(ex);
+      }
+      const fuzzy = await bito.searchProducts(latinName || origName, 5);
+      const seen = new Set(candidates.map((c) => c._id || c.id));
+      for (const c of fuzzy) {
+        const cid = c._id || c.id;
+        if (cid && !seen.has(cid)) { seen.add(cid); candidates.push(c); }
+      }
+      const found = candidates[0] || null;
+
+      const uKey = String(p.unit || 'dona').toLowerCase();
+      let unitId = donaId, unitLabel = 'dona', isWeight = false;
+      if (uKey.includes('kg') || uKey.includes('кг') || p.is_weight) {
+        unitId = kgId || donaId; unitLabel = 'kg'; isWeight = true;
+      } else if (uKey.includes('litr') || uKey === 'l' || uKey === 'л') {
+        unitId = litrId || donaId; unitLabel = 'litr';
+      } else {
+        unitId = umap[uKey] || donaId;
+      }
+
+      const catObj = bito.matchCategory(bito.toLatin(p.category || ''), cats);
+      enriched.push({
+        ai_name: latinName,
+        original_name: origName,
+        barcode: bc,
+        plu: String(p.plu || ''),
+        quantity: Number(p.quantity || 1),
+        unit_id: unitId,
+        unit_label: unitLabel,
+        is_weight: isWeight,
+        purchase_price: Number(p.purchase_price || 0),
+        selling_price: Number(p.selling_price || 0),
+        category_id: catObj ? (catObj._id || catObj.id) : '',
+        category_name: catObj ? catObj.name : '',
+        is_new: !found,
+        matched_id: found ? (found._id || found.id) : '',
+        matched_name: found ? found.name : '',
+        matched_stock: found ? bito.extractStock(found) : 0,
+        candidates: candidates.slice(0, 5).map((c) => ({
+          id: c._id || c.id,
+          name: c.name || '',
+          stock: bito.extractStock(c),
+          unit: bito.extractUnitName(c),
+        })),
+      });
+    }
+
+    const topSups = await ai.aiRankSuppliers(result.supplier || '', enriched.map((e) => e.ai_name), sups);
+    res.json({
+      products: enriched,
+      invoice_number: result.invoice_number || '',
+      supplier_hint: result.supplier || '',
+      suggested_suppliers: topSups.map((s) => ({ id: s._id || s.id, name: s.name || '' })),
+    });
+  } catch (e) {
+    res.status(500).json({ detail: e.message });
+  }
+});
+
+app.post('/api/invoice/submit', requireAuth, async (req, res) => {
+  try {
+    const { items = [], supplier_id = '', discount = 0 } = req.body || {};
+    const supplyItems = [];
+    const newOk = [], newFail = [];
+
+    for (const it of items) {
+      if (it.skip) continue;
+      let pid = it.matched_id;
+      if (it.is_new || !pid) {
+        try {
+          const created = await bito.createProduct({
+            name: it.ai_name,
+            barcode: it.barcode || '',
+            unitId: it.unit_id,
+            purchasePrice: it.purchase_price,
+            sellingPrice: it.selling_price || 0,
+            categoryId: it.category_id || null,
+            plu: it.plu || '',
+          });
+          pid = created._id || created.id || '';
+          if (pid) newOk.push(it.ai_name);
+          else newFail.push(it.ai_name);
+        } catch (e) {
+          newFail.push(`${it.ai_name}: ${e.message}`);
+          continue;
+        }
+      }
+      if (pid) {
+        supplyItems.push({
+          product_id: pid,
+          amount: it.quantity,
+          cost: it.purchase_price,
+          selling_price: it.selling_price || 0,
+        });
+      }
+    }
+
+    let purchaseId = null;
+    if (supplyItems.length) {
+      const pRes = await bito.createPurchase({
+        items: supplyItems,
+        supplierId: !supplier_id || supplier_id === 'none' ? '' : supplier_id,
+        discount: Number(discount || 0),
+        note: '0709 mbt',
+      });
+      purchaseId = pRes._id || pRes.id || null;
+      bito.invalidateProductsCache();
+    }
+    res.json({ ok: true, new_ok: newOk, new_fail: newFail, purchase_id: purchaseId, count: supplyItems.length });
+  } catch (e) {
+    res.status(500).json({ detail: e.message });
+  }
+});
+
+// ── AI Chatbot ──
+app.post('/api/chat', requireAuth, async (req, res) => {
+  try {
+    const text = String(req.body?.message || '').trim();
+    if (!text) return res.json({ reply: 'Xabar yozing.' });
+
+    let intent;
+    try {
+      intent = await ai.aiChatIntent(text, req.body?.history || [], req.body?.last_product || null);
+    } catch {
+      intent = { action: 'reply', text: "AI vaqtincha band, qayta urinib ko'ring." };
+    }
+    const action = intent.action || 'reply';
+    if (action === 'reply') return res.json({ reply: intent.text || 'Tushundim.' });
+
+    const { whNames, catMap, supMap } = await getMaps();
+
+    if (action === 'check_stock') {
+      const q = (intent.query || text).trim();
+      const items = await bito.searchProducts(q, 8);
+      const enriched = await Promise.all(items.slice(0, 6).map((it) => enrichProduct(it, whNames, catMap, supMap, true)));
+      if (!enriched.length) return res.json({ reply: `😕 «${q}» bo'yicha mahsulot topilmadi.` });
+      return res.json({ reply: `📦 «${q}» bo'yicha ${enriched.length} ta topildi:`, products: enriched, last_product: enriched[0] });
+    }
+
+    if (action === 'check_plu' || action === 'latest_plu') {
+      const items = action === 'latest_plu'
+        ? await bito.findPluProducts({ latest: true, limit: Number(intent.count || 20) })
+        : await bito.findPluProducts({
+            query: intent.query || '',
+            pluMin: intent.min_plu !== null && intent.min_plu !== undefined ? Number(intent.min_plu) : null,
+            pluMax: intent.max_plu !== null && intent.max_plu !== undefined ? Number(intent.max_plu) : null,
+          });
+      const enriched = await Promise.all(items.slice(0, 20).map((it) => enrichProduct(it, whNames, catMap, supMap, false)));
+      return res.json({ reply: enriched.length ? `🔢 ${enriched.length} ta PLU topildi:` : '😕 PLU topilmadi.', products: enriched });
+    }
+
+    if (action === 'filter_category') {
+      const cat = bito.matchCategory(intent.query || '', await bito.getCategories());
+      if (!cat) return res.json({ reply: `😕 «${intent.query}» kategoriyasi topilmadi.` });
+      const items = await bito.getProductsByCategory(cat._id || cat.id, 30);
+      const enriched = await Promise.all(items.slice(0, 20).map((it) => enrichProduct(it, whNames, catMap, supMap, false)));
+      return res.json({ reply: `📂 ${cat.name}: ${enriched.length} ta`, products: enriched });
+    }
+
+    if (action === 'filter_supplier') {
+      const sup = bito.matchSupplierByQuery(intent.query || '', await bito.getSuppliers());
+      if (!sup) return res.json({ reply: `😕 «${intent.query}» taminotchisi topilmadi.` });
+      const items = await bito.getProductsBySupplier(sup._id || sup.id, 30);
+      const enriched = await Promise.all(items.slice(0, 20).map((it) => enrichProduct(it, whNames, catMap, supMap, false)));
+      return res.json({ reply: `🏭 ${sup.name}: ${enriched.length} ta`, products: enriched });
+    }
+
+    const cid = crypto.randomBytes(5).toString('hex');
+
+    if (action === 'add_stock') {
+      const pq = (intent.product_query || '').trim();
+      const qty = Number(intent.quantity || 0);
+      if (qty <= 0) return res.json({ reply: "❌ Nechta qo'shish kerakligini yozing." });
+      const found = pq ? await bito.findByName(pq) : (req.body?.last_product ? await bito.findByName(req.body.last_product.name) : null);
+      if (!found) return res.json({ reply: `😕 «${pq}» topilmadi.` });
+      const pid = found._id || found.id;
+      let { cost, sell } = await bito.getProductPrices(pid);
+      if (intent.purchase_price) cost = Number(intent.purchase_price);
+      if (intent.selling_price) sell = Number(intent.selling_price);
+      let supId = '', supName = 'Taminotchisiz';
+      if (intent.supplier_query) {
+        const ms = bito.matchSupplierByQuery(intent.supplier_query, await bito.getSuppliers());
+        if (ms) { supId = ms._id || ms.id; supName = ms.name; }
+      }
+      pendingChat.set(cid, { action: 'add_stock', productId: pid, name: found.name, qty, cost, sell, supId });
+      return res.json({
+        reply: 'Tasdiqlang:',
+        confirm: { id: cid, title: "Omborga qo'shish", details: `📦 ${found.name}\n➕ +${qty} ${bito.extractUnitName(found)}\n💰 ${cost.toLocaleString()} so'm\n🏭 ${supName}` },
+      });
+    }
+
+    if (action === 'rename_product') {
+      const pq = (intent.product_query || '').trim();
+      const newName = bito.toLatin(intent.new_name || '');
+      const found = pq ? await bito.findByName(pq) : (req.body?.last_product ? await bito.findByName(req.body.last_product.name) : null);
+      if (!found || newName.length < 3) return res.json({ reply: '😕 Mahsulot topilmadi yoki nom qisqa.' });
+      pendingChat.set(cid, { action: 'rename_product', id: found._id || found.id, newName });
+      return res.json({ reply: 'Tasdiqlang:', confirm: { id: cid, title: "Nomni o'zgartirish", details: `${found.name} → ${newName}` } });
+    }
+
+    if (action === 'update_plu' || action === 'assign_free_plu') {
+      const pq = (intent.product_query || '').trim();
+      const found = pq ? await bito.findByName(pq) : (req.body?.last_product ? await bito.findByName(req.body.last_product.name) : null);
+      if (!found) return res.json({ reply: `😕 «${pq}» topilmadi.` });
+      let newPlu = String(intent.new_plu || '').trim();
+      if (action === 'assign_free_plu') {
+        const lo = Number(intent.min_plu || 1), hi = intent.max_plu != null ? Number(intent.max_plu) : lo + 5000;
+        const all = await bito.getAllProductsCached();
+        const used = new Set(all.map((p) => bito.extractPlu(p)).filter((x) => /^\d+$/.test(x)).map(Number));
+        let free = null;
+        for (let n = Math.min(lo, hi); n <= Math.max(lo, hi); n++) if (!used.has(n)) { free = n; break; }
+        if (free === null) return res.json({ reply: `😕 ${lo}-${hi} oralig'ida bo'sh PLU yo'q.` });
+        newPlu = String(free);
+      }
+      pendingChat.set(cid, { action: 'update_plu', id: found._id || found.id, newPlu });
+      return res.json({ reply: 'Tasdiqlang:', confirm: { id: cid, title: 'PLU biriktirish', details: `📦 ${found.name}\n🔢 Yangi PLU: ${newPlu}` } });
+    }
+
+    if (action === 'move_category') {
+      const pq = (intent.product_query || '').trim();
+      const cq = (intent.category_name || '').trim();
+      const matches = pq ? await bito.searchProducts(pq, 15) : [];
+      if (!matches.length || !cq) return res.json({ reply: '😕 Mahsulot yoki kategoriya topilmadi.' });
+      const cat = bito.matchCategory(cq, await bito.getCategories());
+      const catName = cat ? cat.name : bito.toLatin(cq);
+      pendingChat.set(cid, { action: 'move_category', ids: matches.map((m) => m._id || m.id), catId: cat ? (cat._id || cat.id) : '', catName, createCat: !cat });
+      return res.json({ reply: 'Tasdiqlang:', confirm: { id: cid, title: "Kategoriyaga o'tkazish", details: `📦 ${matches.length} ta mahsulot\n📂 ${catName} (${cat ? 'mavjud' : 'yangi yaratiladi'})` } });
+    }
+
+    if (action === 'create_supplier') {
+      const name = bito.toLatin(intent.name || '');
+      pendingChat.set(cid, { action: 'create_supplier', name, phone: intent.phone || '' });
+      return res.json({ reply: 'Tasdiqlang:', confirm: { id: cid, title: 'Yangi taminotchi', details: `🏭 ${name}` } });
+    }
+
+    if (action === 'create_category') {
+      const name = bito.toLatin(intent.name || '');
+      pendingChat.set(cid, { action: 'create_category', name });
+      return res.json({ reply: 'Tasdiqlang:', confirm: { id: cid, title: 'Yangi kategoriya', details: `📂 ${name}` } });
+    }
+
+    if (action === 'rename_supplier') {
+      const sup = bito.matchSupplierByQuery(intent.supplier_query || '', await bito.getSuppliers());
+      const newName = bito.toLatin(intent.new_name || '');
+      if (!sup) return res.json({ reply: '😕 Taminotchi topilmadi.' });
+      pendingChat.set(cid, { action: 'rename_supplier', id: sup._id || sup.id, newName });
+      return res.json({ reply: 'Tasdiqlang:', confirm: { id: cid, title: "Taminotchini o'zgartirish", details: `${sup.name} → ${newName}` } });
+    }
+
+    if (action === 'capitalize_products') {
+      bito.invalidateProductsCache();
+      let prods = [];
+      if (intent.category_query) {
+        const cat = bito.matchCategory(intent.category_query, await bito.getCategories());
+        if (!cat) return res.json({ reply: `😕 «${intent.category_query}» kategoriyasi topilmadi.` });
+        prods = await bito.getProductsByCategory(cat._id || cat.id, 1000);
+      } else if (intent.supplier_query) {
+        const sup = bito.matchSupplierByQuery(intent.supplier_query, await bito.getSuppliers());
+        if (!sup) return res.json({ reply: `😕 «${intent.supplier_query}» taminotchisi topilmadi.` });
+        prods = await bito.getProductsBySupplier(sup._id || sup.id, 1000);
+      } else {
+        prods = await bito.getAllProductsCached();
+      }
+      const targets = prods
+        .filter((p) => (p.name || '').trim() && /^[a-zа-яўқғҳ]/.test((p.name || '').trim()))
+        .map((p) => ({ id: p._id || p.id, new: p.name.trim()[0].toUpperCase() + p.name.trim().slice(1) }));
+      if (!targets.length) return res.json({ reply: '✅ Barcha mahsulotlarning bosh harfi allaqachon katta harfda!' });
+      pendingChat.set(cid, { action: 'capitalize_products', targets });
+      return res.json({ reply: 'Tasdiqlang:', confirm: { id: cid, title: 'Bosh harfni katta qilish', details: `${targets.length} ta mahsulot (${targets[0].new}...)` } });
+    }
+
+    res.json({ reply: "Buyruqni aniqroq yozing." });
+  } catch (e) {
+    res.status(500).json({ detail: e.message });
+  }
+});
+
+app.post('/api/chat/confirm', requireAuth, async (req, res) => {
+  try {
+    const p = pendingChat.get(req.body?.confirm_id);
+    pendingChat.delete(req.body?.confirm_id);
+    if (!p) return res.json({ ok: false, reply: '❌ Tasdiqlash muddati tugagan.' });
+    if (!req.body?.approve) return res.json({ ok: true, reply: '❌ Bekor qilindi.' });
+
+    if (p.action === 'add_stock') {
+      await bito.createPurchase({
+        items: [{ product_id: p.productId, amount: p.qty, cost: p.cost, selling_price: p.sell }],
+        supplierId: p.supId,
+        note: '0709 mbt',
+      });
+      bito.invalidateProductsCache();
+      return res.json({ ok: true, reply: `✅ ${p.name} ga +${p.qty} qo'shildi!` });
+    }
+    if (p.action === 'rename_product') {
+      await bito.updateProduct(p.id, { newName: p.newName });
+      return res.json({ ok: true, reply: `✅ Nom o'zgartirildi: ${p.newName}` });
+    }
+    if (p.action === 'update_plu') {
+      const out = await bito.updateProduct(p.id, { newPlu: p.newPlu });
+      return res.json({
+        ok: true,
+        reply: out.pluSaved ? `✅ PLU yangilandi: ${p.newPlu}` : `⚠️ Bito API PLU ni saqlashga ruxsat bermadi. Bito.uz dan ${p.newPlu} ni kiriting.`,
+      });
+    }
+    if (p.action === 'move_category') {
+      let cid = p.catId;
+      if (p.createCat || !cid) {
+        const nc = await bito.createCategory(p.catName);
+        cid = nc._id || nc.id || '';
+      }
+      for (const pid of p.ids) await bito.updateProduct(pid, { newCategoryId: cid });
+      bito.invalidateProductsCache();
+      return res.json({ ok: true, reply: `✅ ${p.ids.length} ta mahsulot «${p.catName}» kategoriyasiga o'tkazildi!` });
+    }
+    if (p.action === 'create_supplier') {
+      await bito.createSupplier(p.name, p.phone);
+      return res.json({ ok: true, reply: `✅ Taminotchi yaratildi: ${p.name}` });
+    }
+    if (p.action === 'create_category') {
+      await bito.createCategory(p.name);
+      return res.json({ ok: true, reply: `✅ Kategoriya yaratildi: ${p.name}` });
+    }
+    if (p.action === 'rename_supplier') {
+      await bito.updateSupplierName(p.id, p.newName);
+      return res.json({ ok: true, reply: `✅ Taminotchi nomi o'zgartirildi: ${p.newName}` });
+    }
+    if (p.action === 'capitalize_products') {
+      for (let i = 0; i < p.targets.length; i += 5) {
+        await Promise.all(p.targets.slice(i, i + 5).map((t) => bito.updateProduct(t.id, { newName: t.new })));
+      }
+      bito.invalidateProductsCache();
+      return res.json({ ok: true, reply: `✅ ${p.targets.length} ta mahsulotning bosh harfi katta harfga o'zgartirildi!` });
+    }
+    res.json({ ok: false, reply: "Noma'lum amal." });
+  } catch (e) {
+    res.status(500).json({ detail: e.message });
+  }
+});
+
+app.listen(PORT, '0.0.0.0', () => {
+  console.log(`🚀 Shukrona Taminot Node.js Backend http://0.0.0.0:${PORT} da ishga tushdi`);
+});
