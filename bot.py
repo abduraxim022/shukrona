@@ -16,6 +16,7 @@ import json
 import asyncio
 import logging
 import time
+from difflib import SequenceMatcher
 from typing import Optional
 from datetime import date
 
@@ -106,6 +107,68 @@ def _norm_search(text: str) -> str:
     for ch in ("'", "’", "‘", "ʻ", "`", "ʼ", "ˈ", '"', "-", "_"):
         s = s.replace(ch, "")
     return " ".join(s.split())
+
+_UNIT_STOPWORDS = {"kg", "gr", "g", "ml", "l", "litr", "dona", "ta", "sht", "up", "pachka"}
+
+def _fuzzy_tokens(norm_text: str) -> tuple[list[str], list[str]]:
+    """Matnni tokenlarga ajratish: (barcha tokenlar, o'lchov birligisiz asosiy so'zlar)."""
+    s = re.sub(r"(\d)([a-z])", r"\1 \2", norm_text)
+    s = re.sub(r"([a-z])(\d)", r"\1 \2", s)
+    all_toks = [w for w in re.split(r"[^a-z0-9]+", s) if len(w) >= 2]
+    core_toks = [w for w in all_toks if w not in _UNIT_STOPWORDS and not w.isdigit()]
+    return all_toks, (core_toks or all_toks)
+
+def _fuzzy_match_score(qn: str, name_n: str) -> float:
+    """So'z tartibi har xil yoki imloviy xatoli nomlar uchun moslik bali (0 = mos emas)."""
+    if not qn or not name_n:
+        return 0.0
+    if qn == name_n:
+        return 5.0
+    if name_n.startswith(qn):
+        return 4.2
+    if qn in name_n:
+        return 3.6
+    q_words = [w for w in qn.split() if len(w) >= 2]
+    if q_words and all(w in name_n for w in q_words):
+        return 3.0
+
+    q_all, q_core = _fuzzy_tokens(qn)
+    n_all, n_core = _fuzzy_tokens(name_n)
+    if not q_core or not n_core:
+        return 0.0
+
+    matched_scores = []
+    for qt in q_core:
+        best_r = 0.0
+        for nt in n_core:
+            if qt == nt:
+                r = 1.0
+            elif len(qt) >= 3 and len(nt) >= 3 and (qt in nt or nt in qt):
+                r = 0.9
+            else:
+                r = SequenceMatcher(None, qt, nt).ratio()
+            if r > best_r:
+                best_r = r
+        if best_r >= 0.72:
+            matched_scores.append(best_r)
+
+    if not matched_scores:
+        return 0.0
+
+    cov_q = len(matched_scores) / len(q_core)
+    cov_n = len(matched_scores) / len(n_core)
+    if len(q_core) == 1:
+        if matched_scores[0] < 0.78:
+            return 0.0
+    else:
+        if len(matched_scores) < 2 and cov_q < 0.5:
+            return 0.0
+        if max(cov_q, cov_n) < 0.45:
+            return 0.0
+
+    overall = SequenceMatcher(None, " ".join(sorted(q_all)), " ".join(sorted(n_all))).ratio()
+    avg_tok = sum(matched_scores) / len(matched_scores)
+    return 1.0 + cov_q + 0.5 * avg_tok + 0.4 * overall
 
 # ═══════════════════════════ BITO API ══════════════════════════════
 
@@ -444,15 +507,11 @@ async def search_products(query: str, limit: int = 30) -> list[dict]:
             name_n = _norm_search(it.get("name", ""))
             barcode = str(it.get("barcode", "") or "")
             if q == barcode:
-                scored.append((5, it))
-            elif qn and qn == name_n:
-                scored.append((4, it))
-            elif qn and name_n.startswith(qn):
-                scored.append((3, it))
-            elif qn and qn in name_n:
-                scored.append((2, it))
-            elif qn and all(w in name_n for w in qn.split() if len(w) >= 2):
-                scored.append((1, it))
+                scored.append((6.0, it))
+            else:
+                sc = _fuzzy_match_score(qn, name_n)
+                if sc > 0:
+                    scored.append((sc, it))
         scored.sort(key=lambda x: (-x[0], -_extract_stock(x[1])))
         if scored:
             return [x[1] for x in scored[:limit]]
