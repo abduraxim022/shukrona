@@ -6,6 +6,7 @@ import { Badge } from './ui/badge';
 import { Button } from './ui/button';
 import { Card, CardContent } from './ui/card';
 import { Input, Select } from './ui/input';
+import { SearchSelect } from './ui/search-select';
 import BarcodeScannerModal from './BarcodeScannerModal';
 
 interface Props {
@@ -206,7 +207,13 @@ export default function InvoiceTab({ meta }: Props) {
                   <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
                     <div className="col-span-2 sm:col-span-1">
                       <label className="text-xs font-medium text-zinc-500 mb-1 block">Nomi</label>
-                      <Input value={it.ai_name} onChange={(e) => updateItem(idx, { ai_name: e.target.value })} />
+                      <Input
+                        value={it.ai_name}
+                        onChange={(e) => {
+                          const v = e.target.value;
+                          updateItem(idx, { ai_name: v ? v[0].toUpperCase() + v.slice(1) : '' });
+                        }}
+                      />
                     </div>
                     <div>
                       <label className="text-xs font-medium text-zinc-500 mb-1 block">Miqdor ({it.unit_label})</label>
@@ -251,12 +258,13 @@ export default function InvoiceTab({ meta }: Props) {
                       </div>
                       <div>
                         <label className="text-xs font-medium text-zinc-500 mb-1 block">Kategoriya</label>
-                        <Select value={it.category_id} onChange={(e) => updateItem(idx, { category_id: e.target.value })}>
-                          <option value="">Kategoriyasiz</option>
-                          {meta.categories.map((c) => (
-                            <option key={c.id} value={c.id}>{c.name}</option>
-                          ))}
-                        </Select>
+                        <SearchSelect
+                          value={it.category_id}
+                          onChange={(val) => updateItem(idx, { category_id: val })}
+                          emptyOption={{ value: '', label: 'Kategoriyasiz' }}
+                          options={meta.categories.map((c) => ({ value: c.id, label: c.name }))}
+                          searchPlaceholder="Kategoriya qidirish..."
+                        />
                       </div>
                     </div>
                   )}

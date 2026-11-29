@@ -28,6 +28,11 @@ export function toLatin(text) {
   return [...String(text)].map((ch) => CYR_TO_LAT[ch] ?? ch).join('').trim();
 }
 
+function capitalizeFirst(text) {
+  const s = toLatin(text);
+  return s ? s[0].toUpperCase() + s.slice(1) : '';
+}
+
 export function normSearch(text) {
   if (!text) return '';
   let s = toLatin(text).toLowerCase();
@@ -510,7 +515,7 @@ export async function createProduct({ name, barcode = '', unitId, purchasePrice 
   if (pids.sotuv && sellingPrice > 0) pricesArr.push({ price_id: pids.sotuv, amount: Number(sellingPrice) });
 
   const payload = {
-    name: toLatin(name),
+    name: capitalizeFirst(name),
     measure_id: unitId,
     barcode: barcode || '',
     barcodes: barcode ? [{ barcode, is_active: true }] : [],

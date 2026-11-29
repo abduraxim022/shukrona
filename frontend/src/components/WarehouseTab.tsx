@@ -5,7 +5,8 @@ import type { MetaData, Product } from '../api';
 import { Badge } from './ui/badge';
 import { Button } from './ui/button';
 import { Card, CardContent } from './ui/card';
-import { Input, Select } from './ui/input';
+import { Input } from './ui/input';
+import { SearchSelect } from './ui/search-select';
 import BarcodeScannerModal from './BarcodeScannerModal';
 
 interface Props {
@@ -234,12 +235,14 @@ export default function WarehouseTab({ meta, onRefreshMeta }: Props) {
 
           {mode === 'category' && (
             <div className="flex flex-wrap items-center gap-2">
-              <Select value={selectedCat} onChange={(e) => loadByCategory(e.target.value)} className="flex-1 min-w-[200px]">
-                <option value="">Kategoriyani tanlang ({meta.categories.length})</option>
-                {meta.categories.map((c) => (
-                  <option key={c.id} value={c.id}>{c.name}</option>
-                ))}
-              </Select>
+              <SearchSelect
+                value={selectedCat}
+                onChange={loadByCategory}
+                placeholder={`Kategoriyani tanlang (${meta.categories.length})`}
+                searchPlaceholder="Kategoriya qidirish..."
+                options={meta.categories.map((c) => ({ value: c.id, label: c.name }))}
+                className="flex-1 min-w-[200px]"
+              />
               <Button variant="outline" size="sm" onClick={capitalizeScope} disabled={loading}>
                 <Sparkles className="h-3.5 w-3.5" />
                 <span>Bosh harfni katta qilish</span>
@@ -249,12 +252,14 @@ export default function WarehouseTab({ meta, onRefreshMeta }: Props) {
 
           {mode === 'supplier' && (
             <div className="flex flex-wrap items-center gap-2">
-              <Select value={selectedSup} onChange={(e) => loadBySupplier(e.target.value)} className="flex-1 min-w-[200px]">
-                <option value="">Taminotchini tanlang ({meta.suppliers.length})</option>
-                {meta.suppliers.map((s) => (
-                  <option key={s.id} value={s.id}>{s.name}</option>
-                ))}
-              </Select>
+              <SearchSelect
+                value={selectedSup}
+                onChange={loadBySupplier}
+                placeholder={`Taminotchini tanlang (${meta.suppliers.length})`}
+                searchPlaceholder="Taminotchi qidirish..."
+                options={meta.suppliers.map((s) => ({ value: s.id, label: s.name }))}
+                className="flex-1 min-w-[200px]"
+              />
               <Button variant="outline" size="sm" onClick={capitalizeScope} disabled={loading}>
                 <Sparkles className="h-3.5 w-3.5" />
                 <span>Bosh harfni katta qilish</span>
@@ -366,7 +371,13 @@ export default function WarehouseTab({ meta, onRefreshMeta }: Props) {
             </div>
             <div>
               <label className="text-xs font-medium text-zinc-500 mb-1 block">Nomi</label>
-              <Input value={edName} onChange={(e) => setEdName(e.target.value)} />
+              <Input
+                value={edName}
+                onChange={(e) => {
+                  const v = e.target.value;
+                  setEdName(v ? v[0].toUpperCase() + v.slice(1) : '');
+                }}
+              />
             </div>
             <div>
               <label className="text-xs font-medium text-zinc-500 mb-1 block">PLU kodi</label>
@@ -383,12 +394,13 @@ export default function WarehouseTab({ meta, onRefreshMeta }: Props) {
             </div>
             <div>
               <label className="text-xs font-medium text-zinc-500 mb-1 block">Kategoriya</label>
-              <Select value={edCat} onChange={(e) => setEdCat(e.target.value)}>
-                <option value="">Kategoriyasiz</option>
-                {meta.categories.map((c) => (
-                  <option key={c.id} value={c.id}>{c.name}</option>
-                ))}
-              </Select>
+              <SearchSelect
+                value={edCat}
+                onChange={setEdCat}
+                emptyOption={{ value: '', label: 'Kategoriyasiz' }}
+                options={meta.categories.map((c) => ({ value: c.id, label: c.name }))}
+                searchPlaceholder="Kategoriya qidirish..."
+              />
             </div>
             <div className="flex justify-end gap-2 pt-2">
               <Button variant="outline" onClick={() => setEditing(null)}>Bekor qilish</Button>

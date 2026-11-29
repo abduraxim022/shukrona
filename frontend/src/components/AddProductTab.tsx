@@ -5,6 +5,7 @@ import type { MetaData, Product } from '../api';
 import { Button } from './ui/button';
 import { Card, CardContent } from './ui/card';
 import { Input, Select } from './ui/input';
+import { SearchSelect } from './ui/search-select';
 import BarcodeScannerModal from './BarcodeScannerModal';
 
 interface Props {
@@ -146,7 +147,14 @@ export default function AddProductTab({ meta }: Props) {
             <>
               <div>
                 <label className="text-xs font-medium text-zinc-500 mb-1 block">Mahsulot nomi</label>
-                <Input placeholder="Masalan: Andalus kolbasa 1kg" value={name} onChange={(e) => setName(e.target.value)} />
+                <Input
+                  placeholder="Masalan: Andalus kolbasa 1kg"
+                  value={name}
+                  onChange={(e) => {
+                    const v = e.target.value;
+                    setName(v ? v[0].toUpperCase() + v.slice(1) : '');
+                  }}
+                />
               </div>
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
@@ -160,12 +168,13 @@ export default function AddProductTab({ meta }: Props) {
                 </div>
                 <div>
                   <label className="text-xs font-medium text-zinc-500 mb-1 block">Kategoriya</label>
-                  <Select value={categoryId} onChange={(e) => setCategoryId(e.target.value)}>
-                    <option value="">Kategoriyasiz</option>
-                    {meta.categories.map((c) => (
-                      <option key={c.id} value={c.id}>{c.name}</option>
-                    ))}
-                  </Select>
+                  <SearchSelect
+                    value={categoryId}
+                    onChange={setCategoryId}
+                    emptyOption={{ value: '', label: 'Kategoriyasiz' }}
+                    options={meta.categories.map((c) => ({ value: c.id, label: c.name }))}
+                    searchPlaceholder="Kategoriya qidirish..."
+                  />
                 </div>
               </div>
 
@@ -218,12 +227,13 @@ export default function AddProductTab({ meta }: Props) {
 
           <div>
             <label className="text-xs font-medium text-zinc-500 mb-1 block">Taminotchi (ixtiyoriy)</label>
-            <Select value={supplierId} onChange={(e) => setSupplierId(e.target.value)}>
-              <option value="none">Taminotchisiz</option>
-              {meta.suppliers.map((s) => (
-                <option key={s.id} value={s.id}>{s.name}</option>
-              ))}
-            </Select>
+            <SearchSelect
+              value={supplierId}
+              onChange={setSupplierId}
+              emptyOption={{ value: 'none', label: 'Taminotchisiz' }}
+              options={meta.suppliers.map((s) => ({ value: s.id, label: s.name }))}
+              searchPlaceholder="Taminotchi qidirish..."
+            />
           </div>
 
           <Button onClick={handleSave} disabled={saving} className="w-full">
