@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Camera, CheckCircle2, FileImage, Trash2, Upload } from 'lucide-react';
+import { Camera, CheckCircle2, FileImage, Trash2, Upload, X } from 'lucide-react';
 import { apiFetch, fmt } from '../api';
 import type { InvoiceItem, MetaData } from '../api';
 import { Badge } from './ui/badge';
@@ -279,10 +279,26 @@ export default function InvoiceTab({ meta }: Props) {
                 <div className="text-xs text-zinc-500">Jami summa</div>
                 <div className="text-lg font-semibold">{fmt(totalSum - (parseFloat(discount) || 0))} so'm</div>
               </div>
-              <Button onClick={submitInvoice} disabled={submitting}>
-                <CheckCircle2 className="h-4 w-4" />
-                <span>{submitting ? 'Kiritilmoqda...' : 'Bito.uz ga kiritish'}</span>
-              </Button>
+              <div className="flex flex-wrap items-center gap-2">
+                <Button
+                  variant="outline"
+                  disabled={submitting}
+                  onClick={() => {
+                    setItems([]);
+                    setSuggestedSups([]);
+                    setSupHint('');
+                    setDiscount('0');
+                    setResultMsg('');
+                  }}
+                >
+                  <X className="h-4 w-4" />
+                  <span>Bekor qilish</span>
+                </Button>
+                <Button onClick={submitInvoice} disabled={submitting}>
+                  <CheckCircle2 className="h-4 w-4" />
+                  <span>{submitting ? 'Kiritilmoqda...' : 'Bito.uz ga kiritish'}</span>
+                </Button>
+              </div>
             </CardContent>
           </Card>
         </>
