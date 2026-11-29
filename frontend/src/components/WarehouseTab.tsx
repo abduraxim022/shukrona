@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Barcode, Camera, Factory, Folder, Hash, Pencil, Search, Sparkles, X } from 'lucide-react';
 import { apiFetch, fmt } from '../api';
 import type { MetaData, Product } from '../api';
@@ -34,22 +34,45 @@ export default function WarehouseTab({ meta, onRefreshMeta }: Props) {
   const [edBarcode, setEdBarcode] = useState('');
   const [edCat, setEdCat] = useState('');
   const [saving, setSaving] = useState(false);
+  const searchSeqRef = useRef(0);
 
   async function runSearch(qOverride?: string) {
     const q = (qOverride ?? query).trim();
-    if (!q) return;
+    if (!q) {
+      setItems([]);
+      setMsg('');
+      return;
+    }
+    const seq = ++searchSeqRef.current;
     setLoading(true);
     setMsg('');
     try {
       const res = await apiFetch<{ items: Product[] }>(`/api/products/search?q=${encodeURIComponent(q)}`);
+      if (seq !== searchSeqRef.current) return;
       setItems(res.items);
       if (!res.items.length) setMsg(`"${q}" bo'yicha mahsulot topilmadi.`);
     } catch (e: any) {
-      setMsg(e.message);
+      if (seq === searchSeqRef.current) setMsg(e.message);
     } finally {
-      setLoading(false);
+      if (seq === searchSeqRef.current) setLoading(false);
     }
   }
+
+  useEffect(() => {
+    if (mode !== 'search') return;
+    const q = query.trim();
+    if (!q) {
+      searchSeqRef.current++;
+      setItems([]);
+      setMsg('');
+      return;
+    }
+    if (q.length < 2) return;
+    const timer = setTimeout(() => {
+      runSearch(q);
+    }, 350);
+    return () => clearTimeout(timer);
+  }, [query, mode]);
 
   async function loadByCategory(cid: string) {
     setSelectedCat(cid);

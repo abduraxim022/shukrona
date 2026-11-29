@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Camera, Check, Plus, Search } from 'lucide-react';
 import { apiFetch, fmt } from '../api';
 import type { MetaData, Product } from '../api';
@@ -35,11 +35,22 @@ export default function AddProductTab({ meta }: Props) {
 
   async function findExisting(qOverride?: string) {
     const q = (qOverride ?? searchQ).trim();
-    if (!q) return;
+    if (!q) {
+      setMatches([]);
+      return;
+    }
     const res = await apiFetch<{ items: Product[] }>(`/api/products/search?q=${encodeURIComponent(q)}`);
     setMatches(res.items);
     if (res.items.length === 1) setSelectedExisting(res.items[0]);
   }
+
+  useEffect(() => {
+    if (isNew) return;
+    const q = searchQ.trim();
+    if (q.length < 2) return;
+    const t = setTimeout(() => { findExisting(q); }, 350);
+    return () => clearTimeout(t);
+  }, [searchQ, isNew]);
 
   async function handleSave() {
     setStatus('');
