@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState } from 'react';
-import { Bot, FileText, Lock, LogOut, Package, PlusCircle, RefreshCw, Store } from 'lucide-react';
+import { Bell, Bot, FileText, Lock, LogOut, Package, PlusCircle, RefreshCw, Store, X } from 'lucide-react';
 import { apiFetch, setToken } from './api';
 import type { MetaData } from './api';
+import { CHANGELOG, LATEST_VERSION } from './changelog';
 import { Button } from './components/ui/button';
 import { Card, CardContent } from './components/ui/card';
 import { Input } from './components/ui/input';
@@ -20,6 +21,8 @@ export default function App() {
   const [meta, setMeta] = useState<MetaData | null>(null);
   const [pullDist, setPullDist] = useState(0);
   const [refreshing, setRefreshing] = useState(false);
+  const [showUpdates, setShowUpdates] = useState(false);
+  const [hasUnread, setHasUnread] = useState(() => localStorage.getItem('shukrona_seen_ver') !== LATEST_VERSION);
   const touchStartY = useRef<number | null>(null);
   const mainRef = useRef<HTMLElement>(null);
 
@@ -171,6 +174,20 @@ export default function App() {
             <Button
               variant="ghost"
               size="sm"
+              className="relative"
+              onClick={() => {
+                setShowUpdates(true);
+                setHasUnread(false);
+                localStorage.setItem('shukrona_seen_ver', LATEST_VERSION);
+              }}
+              title="Yangilanishlar"
+            >
+              <Bell className="h-4 w-4" />
+              {hasUnread && <span className="absolute top-1.5 right-1.5 h-2 w-2 rounded-full bg-emerald-500" />}
+            </Button>
+            <Button
+              variant="ghost"
+              size="sm"
               onClick={() => {
                 setRefreshing(true);
                 window.location.reload();
@@ -231,6 +248,43 @@ export default function App() {
           })}
         </div>
       </nav>
+
+      {showUpdates && (
+        <div
+          className="fixed inset-0 z-50 bg-black/50 backdrop-blur-xs flex items-end sm:items-center justify-center sm:p-4"
+          onClick={() => setShowUpdates(false)}
+        >
+          <div
+            className="w-full max-w-md bg-white border border-zinc-200 rounded-t-2xl sm:rounded-2xl p-4 flex flex-col gap-3 max-h-[85dvh] overflow-y-auto"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between">
+              <div className="flex items-center gap-2 text-sm font-semibold">
+                <Bell className="h-4 w-4 text-zinc-700" />
+                <span>Yangilanishlar</span>
+              </div>
+              <Button variant="ghost" size="sm" onClick={() => setShowUpdates(false)}>
+                <X className="h-4 w-4" />
+              </Button>
+            </div>
+            <div className="flex flex-col gap-3">
+              {CHANGELOG.map((ch) => (
+                <div key={ch.version} className="rounded-xl border border-zinc-200 bg-zinc-50 p-3 flex flex-col gap-2">
+                  <div className="flex items-center justify-between text-xs">
+                    <span className="font-semibold text-zinc-900">{ch.version}</span>
+                    <span className="text-zinc-500">{ch.date}</span>
+                  </div>
+                  <ul className="flex flex-col gap-1.5 text-xs text-zinc-700 list-disc pl-4">
+                    {ch.items.map((it, idx) => (
+                      <li key={idx}>{it}</li>
+                    ))}
+                  </ul>
+                </div>
+              ))}
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }
