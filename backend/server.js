@@ -599,18 +599,26 @@ app.post('/api/chat', requireAuth, async (req, res) => {
       const pq = (intent.product_query || '').trim();
       const found = pq ? await bito.findByName(pq) : (req.body?.last_product ? await bito.findByName(req.body.last_product.name) : null);
       if (!found) return res.json({ reply: `"${pq}" topilmadi.` });
+      bito.invalidateProductsCache();
+      const all = await bito.getAllProductsCached();
+      const usedMap = new Map();
+      for (const p of all) {
+        const pl = bito.extractPlu(p);
+        if (/^\d+$/.test(pl)) usedMap.set(Number(pl), p.name || '');
+      }
       let newPlu = String(intent.new_plu || '').trim();
+      let warn = '';
       if (action === 'assign_free_plu') {
         const lo = Number(intent.min_plu || 1), hi = intent.max_plu != null ? Number(intent.max_plu) : lo + 5000;
-        const all = await bito.getAllProductsCached();
-        const used = new Set(all.map((p) => bito.extractPlu(p)).filter((x) => /^\d+$/.test(x)).map(Number));
         let free = null;
-        for (let n = Math.min(lo, hi); n <= Math.max(lo, hi); n++) if (!used.has(n)) { free = n; break; }
+        for (let n = Math.min(lo, hi); n <= Math.max(lo, hi); n++) if (!usedMap.has(n)) { free = n; break; }
         if (free === null) return res.json({ reply: `${lo}-${hi} oralig'ida bo'sh PLU yo'q.` });
         newPlu = String(free);
+      } else if (/^\d+$/.test(newPlu) && usedMap.has(Number(newPlu))) {
+        warn = `\nDiqqat: ${newPlu} PLU hozir "${usedMap.get(Number(newPlu))}" da band!`;
       }
       pendingChat.set(cid, { action: 'update_plu', id: found._id || found.id, newPlu });
-      return res.json({ reply: 'Tasdiqlang:', confirm: { id: cid, title: 'PLU biriktirish', details: `${found.name}\nYangi PLU: ${newPlu}` } });
+      return res.json({ reply: 'Tasdiqlang:', confirm: { id: cid, title: 'PLU biriktirish', details: `${found.name}\nYangi PLU: ${newPlu}${warn}` } });
     }
 
     if (action === 'move_category') {
