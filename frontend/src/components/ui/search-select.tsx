@@ -46,7 +46,6 @@ export function SearchSelect({
   const filtered = q
     ? allOptions.filter((o) => o.label.toLowerCase().includes(q))
     : allOptions;
-  const visible = filtered.slice(0, 3);
 
   return (
     <div ref={wrapRef} className={cn('relative w-full', className)}>
@@ -84,11 +83,11 @@ export function SearchSelect({
             )}
           </div>
 
-          <div className="flex flex-col gap-0.5">
-            {visible.length === 0 ? (
+          <div className="flex flex-col gap-0.5 max-h-[126px] overflow-y-auto overscroll-contain">
+            {filtered.length === 0 ? (
               <div className="px-2.5 py-2 text-xs text-zinc-400">Topilmadi</div>
             ) : (
-              visible.map((opt) => {
+              filtered.map((opt) => {
                 const isSel = opt.value === value;
                 return (
                   <button
@@ -100,7 +99,7 @@ export function SearchSelect({
                       setQuery('');
                     }}
                     className={cn(
-                      'flex w-full items-center justify-between gap-2 rounded-lg px-2.5 py-2 text-left text-sm transition-colors cursor-pointer',
+                      'flex w-full shrink-0 items-center justify-between gap-2 rounded-lg px-2.5 py-2 text-left text-sm transition-colors cursor-pointer',
                       isSel ? 'bg-zinc-900 text-white' : 'text-zinc-800 hover:bg-zinc-100'
                     )}
                   >
@@ -109,11 +108,6 @@ export function SearchSelect({
                   </button>
                 );
               })
-            )}
-            {filtered.length > 3 && (
-              <div className="px-2.5 pt-1 text-[11px] text-zinc-400">
-                Yana {filtered.length - 3} ta — qidiruvga yozing
-              </div>
             )}
           </div>
         </div>
