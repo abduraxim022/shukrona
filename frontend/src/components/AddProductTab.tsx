@@ -171,11 +171,12 @@ export default function AddProductTab({ meta }: Props) {
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
                 <div>
                   <label className="text-xs font-medium text-zinc-500 mb-1 block">O'lchov birligi</label>
-                  <Select value={unitId} onChange={(e) => setUnitId(e.target.value)}>
-                    {meta.units.map((u) => (
-                      <option key={u.id} value={u.id}>{u.name}</option>
-                    ))}
-                  </Select>
+                  <SearchSelect
+                    value={unitId}
+                    onChange={setUnitId}
+                    options={meta.units.map((u) => ({ value: u.id, label: u.name }))}
+                    searchPlaceholder="Birlik qidirish..."
+                  />
                 </div>
                 <div>
                   <label className="text-xs font-medium text-zinc-500 mb-1 block">Kategoriya</label>

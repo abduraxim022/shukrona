@@ -136,21 +136,18 @@ export default function InvoiceTab({ meta }: Props) {
                 <label className="text-xs font-medium text-zinc-500 mb-1 block">
                   Taminotchi {supHint ? `(Fakturada: ${supHint})` : ''}
                 </label>
-                <Select value={supplierId} onChange={(e) => setSupplierId(e.target.value)}>
-                  <option value="none">Taminotchisiz</option>
-                  {suggestedSups.length > 0 && (
-                    <optgroup label="Tavsiya etilgan">
-                      {suggestedSups.map((s) => (
-                        <option key={`sug-${s.id}`} value={s.id}>{s.name}</option>
-                      ))}
-                    </optgroup>
-                  )}
-                  <optgroup label="Barcha taminotchilar">
-                    {meta.suppliers.map((s) => (
-                      <option key={s.id} value={s.id}>{s.name}</option>
-                    ))}
-                  </optgroup>
-                </Select>
+                <SearchSelect
+                  value={supplierId}
+                  onChange={setSupplierId}
+                  emptyOption={{ value: 'none', label: 'Taminotchisiz' }}
+                  searchPlaceholder="Taminotchi qidirish..."
+                  options={[
+                    ...suggestedSups.map((s) => ({ value: s.id, label: `Tavsiya: ${s.name}` })),
+                    ...meta.suppliers
+                      .filter((s) => !suggestedSups.some((x) => x.id === s.id))
+                      .map((s) => ({ value: s.id, label: s.name })),
+                  ]}
+                />
               </div>
               <div>
                 <label className="text-xs font-medium text-zinc-500 mb-1 block">Chegirma (so'm)</label>
