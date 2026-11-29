@@ -79,12 +79,31 @@ export interface ChatAddDraft {
   resolved?: string;
 }
 
+export interface SalesReport {
+  label: string;
+  gross_sales: number;
+  net_sales: number;
+  profit: number;
+  receipts: number;
+  average_receipt: number;
+  refund: number;
+  margin: number;
+  payment_methods: {
+    name: string;
+    gross_sales: number;
+    net_sales: number;
+    refund: number;
+    profit: number;
+  }[];
+}
+
 export interface ChatMessage {
   role: 'user' | 'bot';
   text: string;
   products?: Product[];
   confirm?: ChatConfirm;
   add_draft?: ChatAddDraft;
+  report?: SalesReport;
 }
 
 const TOKEN_KEY = 'shukrona_token';

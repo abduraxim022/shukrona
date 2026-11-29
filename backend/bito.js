@@ -730,3 +730,61 @@ export async function createPurchase({ items, supplierId = '', note = '0709 mbt'
 
   return (await bitoPost('/purchase/create', payload)).data || {};
 }
+
+function tashkentRange(period = 'today') {
+  const offsetMs = 5 * 3600 * 1000;
+  const nowTashkent = new Date(Date.now() + offsetMs);
+  const y = nowTashkent.getUTCFullYear();
+  const m = nowTashkent.getUTCMonth();
+  const d = nowTashkent.getUTCDate();
+
+  let startUtcMs = Date.UTC(y, m, d, 0, 0, 0, 0) - offsetMs;
+  let endUtcMs = Date.UTC(y, m, d, 23, 59, 59, 999) - offsetMs;
+  let label = 'Bugungi savdo';
+
+  if (period === 'yesterday') {
+    startUtcMs -= 86400 * 1000;
+    endUtcMs -= 86400 * 1000;
+    label = 'Kechagi savdo';
+  } else if (period === 'week') {
+    startUtcMs -= 6 * 86400 * 1000;
+    label = 'Oxirgi 7 kunlik savdo';
+  } else if (period === 'month') {
+    startUtcMs = Date.UTC(y, m, 1, 0, 0, 0, 0) - offsetMs;
+    label = 'Shu oylik savdo';
+  }
+
+  return {
+    label,
+    fromDate: new Date(startUtcMs).toISOString(),
+    toDate: new Date(endUtcMs).toISOString(),
+  };
+}
+
+export async function getSalesReport(period = 'today') {
+  const { label, fromDate, toDate } = tashkentRange(period);
+  const [summaryRes, pmRes] = await Promise.all([
+    bitoPost('/reports/dashboard/summary', { organization_id: ORG_ID, from_date: fromDate, to_date: toDate }),
+    bitoPost('/reports/sales/by-payment-method-pagin', { page: 1, limit: 50, organization_id: ORG_ID, from_date: fromDate, to_date: toDate }),
+  ]);
+  const s = summaryRes?.data || {};
+  const pmData = pmRes?.data?.data || [];
+  const pmTotals = pmRes?.data?.total_amounts || {};
+  return {
+    label,
+    gross_sales: Number(s.gross_sales || pmTotals.gross_sales || 0),
+    net_sales: Number(pmTotals.net_sales || s.gross_sales || 0),
+    profit: Number(s.profit || pmTotals.profit || 0),
+    receipts: Number(s.receipts || 0),
+    average_receipt: Number(s.average_receipt || 0),
+    refund: Number(pmTotals.refund || 0),
+    margin: Number(s.margin || pmTotals.margin || 0),
+    payment_methods: pmData.map((row) => ({
+      name: row.payment_method_name || "Noma'lum",
+      gross_sales: Number(row.gross_sales || 0),
+      net_sales: Number(row.net_sales || 0),
+      refund: Number(row.refund || 0),
+      profit: Number(row.profit || 0),
+    })),
+  };
+}

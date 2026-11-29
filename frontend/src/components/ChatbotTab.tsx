@@ -1,7 +1,7 @@
 import { useRef, useState } from 'react';
 import { AlertTriangle, Bot, Check, Loader2, Send, SkipForward, X } from 'lucide-react';
 import { apiFetch, fmt } from '../api';
-import type { ChatAddDraft, ChatConfirm, ChatMessage, MetaData, Product } from '../api';
+import type { ChatAddDraft, ChatConfirm, ChatMessage, MetaData, Product, SalesReport } from '../api';
 import { Badge } from './ui/badge';
 import { Button } from './ui/button';
 import { Input } from './ui/input';
@@ -44,6 +44,7 @@ export default function ChatbotTab({ meta }: Props) {
         last_product?: Product;
         confirm?: ChatConfirm;
         add_draft?: ChatAddDraft;
+        report?: SalesReport;
       }>('/api/chat', {
         method: 'POST',
         body: JSON.stringify({ message: txt, history, last_product: lastProd }),
@@ -57,6 +58,7 @@ export default function ChatbotTab({ meta }: Props) {
           products: res.products,
           confirm: res.confirm,
           add_draft: res.add_draft,
+          report: res.report,
         },
       ]);
       scrollToEnd();
@@ -176,6 +178,38 @@ export default function ChatbotTab({ meta }: Props) {
                       </div>
                     </div>
                   ))}
+                </div>
+              )}
+
+              {m.report && (
+                <div className="mt-2.5 rounded-lg border border-zinc-200 bg-zinc-50 p-3 text-xs flex flex-col gap-2.5">
+                  <div className="grid grid-cols-2 gap-2">
+                    <div>
+                      <span className="text-zinc-400 block">Jami savdo</span>
+                      <span className="text-sm font-semibold text-zinc-900">{fmt(m.report.gross_sales)} so'm</span>
+                    </div>
+                    <div>
+                      <span className="text-zinc-400 block">Sof foyda</span>
+                      <span className="text-sm font-semibold text-emerald-700">{fmt(m.report.profit)} so'm</span>
+                    </div>
+                    <div>
+                      <span className="text-zinc-400 block">Cheklar soni</span>
+                      <span className="font-medium text-zinc-800">{m.report.receipts} ta</span>
+                    </div>
+                    <div>
+                      <span className="text-zinc-400 block">O'rtacha chek</span>
+                      <span className="font-medium text-zinc-800">{fmt(m.report.average_receipt)} so'm</span>
+                    </div>
+                  </div>
+                  <div className="border-t border-zinc-200 pt-2 flex flex-col gap-1.5">
+                    <span className="text-[11px] font-medium text-zinc-500">To'lov turlari bo'yicha</span>
+                    {m.report.payment_methods.map((pm) => (
+                      <div key={pm.name} className="flex items-center justify-between">
+                        <span className="text-zinc-700 font-medium">{pm.name}</span>
+                        <span className="font-semibold text-zinc-900">{fmt(pm.gross_sales)} so'm</span>
+                      </div>
+                    ))}
+                  </div>
                 </div>
               )}
 

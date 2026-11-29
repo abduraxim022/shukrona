@@ -130,7 +130,8 @@ FAQAT quyidagi JSONlardan birini qaytaring:
 14) Bosh harfni katta qilish: {"action": "capitalize_products", "category_query": "", "supplier_query": ""}
 15) Mahsulot narxini (kelish/sotish) o'zgartirish ("non sotish narxini 5000 qil", "baranki kelish narxini 12000 ga ozgartir"): {"action": "update_price", "product_query": "...", "purchase_price": null, "selling_price": null}
 16) Mahsulotni o'chirish ("non mahsulotini ochir", "shuni delete qil"): {"action": "delete_product", "product_query": "..."}
-17) Oddiy javob: {"action": "reply", "text": "..."}
+17) Savdo hisoboti ("bugun qancha savdo boldi", "kecha savdo", "haftalik savdo", "oylik savdo", "karta naqd uzcard humo hisobot"): {"action": "sales_report", "period": "today | yesterday | week | month"}
+18) Oddiy javob: {"action": "reply", "text": "..."}
 Faqat JSON qaytaring!`;
   return cleanJson(await geminiCall([prompt]));
 }

@@ -474,6 +474,14 @@ app.post('/api/chat', requireAuth, async (req, res) => {
     const action = intent.action || 'reply';
     if (action === 'reply') return res.json({ reply: intent.text || 'Tushundim.' });
 
+    if (action === 'sales_report') {
+      const rep = await bito.getSalesReport(intent.period || 'today');
+      return res.json({
+        reply: `${rep.label} hisoboti:`,
+        report: rep,
+      });
+    }
+
     const { whNames, catMap, supMap } = await getMaps();
 
     if (action === 'check_stock') {
