@@ -245,13 +245,22 @@ export async function getProductPrices(productId) {
   let cost = 0, sell = 0;
   try {
     const pids = await getPriceIds();
-    const d = await bitoPost('/product-price/get-paging', { page: 1, limit: 20, product_id: productId });
-    for (const row of d?.data?.data || []) {
+    const [priceRes, stockRes] = await Promise.all([
+      bitoPost('/product-price/get-paging', { page: 1, limit: 20, product_id: productId }).catch(() => ({})),
+      bitoPost('/product-stock/get-paging', { page: 1, limit: 5, product_id: productId }).catch(() => ({})),
+    ]);
+    for (const row of priceRes?.data?.data || []) {
       const rpid = row.price_id || row.price?._id || '';
       const amt = Number(row.amount || 0);
       if (rpid === pids.tannarx) cost = amt;
       else if (rpid === pids.sotuv) sell = amt;
       else if (cost === 0 && amt > 0) cost = amt;
+    }
+    if (cost === 0) {
+      for (const srow of stockRes?.data?.data || []) {
+        const c = Number(srow.cost || srow.initial_cost || 0);
+        if (c > 0) { cost = c; break; }
+      }
     }
   } catch {}
   return { cost, sell };
@@ -279,16 +288,33 @@ export async function getAllProductsCached() {
 }
 
 export function extractStock(item) {
+  const whMap = item._warehouses;
+  if (whMap && typeof whMap === 'object' && !Array.isArray(whMap)) {
+    const vals = Object.values(whMap);
+    if (vals.length) return vals.reduce((s, w) => s + Number(w?.amount || w?.quantity || w?.stock || 0), 0);
+  }
   const whs = item.warehouses;
   if (Array.isArray(whs) && whs.length) {
     return whs.reduce((s, w) => s + Number(w.amount || w.quantity || w.stock || 0), 0);
+  }
+  if (Array.isArray(item.organizations) && item.organizations.length) {
+    const orgSum = item.organizations.reduce((s, o) => s + Number(o?.amount || 0), 0);
+    if (orgSum !== 0) return orgSum;
   }
   return Number(item.amount || item.quantity || item.stock || 0);
 }
 
 export function extractStockBreakdown(item, whNames) {
-  const whs = item.warehouses || [];
   const parts = [];
+  const whMap = item._warehouses;
+  if (whMap && typeof whMap === 'object' && !Array.isArray(whMap)) {
+    for (const [wid, w] of Object.entries(whMap)) {
+      const qty = Number(w?.amount || w?.quantity || w?.stock || 0);
+      if (qty !== 0) parts.push(`${whNames[wid] || 'Ombor'}: ${qty}`);
+    }
+    return parts.join(', ');
+  }
+  const whs = item.warehouses || [];
   for (const w of whs) {
     const qty = Number(w.amount || w.quantity || w.stock || 0);
     if (qty !== 0) {
