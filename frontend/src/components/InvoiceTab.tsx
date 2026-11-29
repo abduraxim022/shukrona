@@ -241,6 +241,24 @@ export default function InvoiceTab({ meta }: Props) {
                     </div>
                   </div>
 
+                  {it.purchase_price > 0 && (
+                    <div className="flex flex-wrap gap-1.5">
+                      {[10, 15, 20, 25, 30].map((pct) => {
+                        const v = Math.round((it.purchase_price * (1 + pct / 100)) / 100) * 100;
+                        return (
+                          <Button
+                            key={pct}
+                            variant="outline"
+                            size="sm"
+                            onClick={() => updateItem(idx, { selling_price: v })}
+                          >
+                            +{pct}% ({fmt(v)})
+                          </Button>
+                        );
+                      })}
+                    </div>
+                  )}
+
                   {it.is_new && (
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                       <div>

@@ -225,7 +225,7 @@ export default function AddProductTab({ meta }: Props) {
 
           {costNum > 0 && (
             <div className="flex flex-wrap gap-1.5">
-              {[15, 20, 25, 30].map((pct) => {
+              {[10, 15, 20, 25, 30].map((pct) => {
                 const v = Math.round((costNum * (1 + pct / 100)) / 100) * 100;
                 return (
                   <Button key={pct} variant="outline" size="sm" onClick={() => setSell(String(v))}>
