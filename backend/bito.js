@@ -313,7 +313,11 @@ export async function searchProducts(query, limit = 30) {
       if (sc > 0) scored.push({ s: sc, it });
     }
   }
-  scored.sort((a, b) => b.s - a.s || extractStock(b.it) - extractStock(a.it));
+  scored.sort((a, b) => {
+    const diff = b.s - a.s;
+    if (Math.abs(diff) > 0.35) return diff;
+    return extractStock(b.it) - extractStock(a.it) || diff;
+  });
   return scored.slice(0, limit).map((x) => x.it);
 }
 

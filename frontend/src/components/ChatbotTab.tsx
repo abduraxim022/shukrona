@@ -71,7 +71,7 @@ export default function ChatbotTab() {
   ];
 
   return (
-    <div className="col" style={{ height: 'calc(100vh - 155px)', minHeight: 420 }}>
+    <div className="col" style={{ height: 'calc(100dvh - 140px)', minHeight: 360 }}>
       <div className="row" style={{ overflowX: 'auto', paddingBottom: 2 }}>
         {quickPrompts.map((qp) => (
           <button key={qp} className="pill" onClick={() => sendMsg(qp)}>
@@ -82,23 +82,24 @@ export default function ChatbotTab() {
 
       <div
         className="card col"
-        style={{ flex: 1, overflowY: 'auto', gap: 12, padding: 14, background: '#0b1220' }}
+        style={{ flex: 1, overflowY: 'auto', gap: 10, padding: 12, background: '#f1f5f9' }}
       >
         {messages.map((m, idx) => (
           <div
             key={idx}
             style={{
               alignSelf: m.role === 'user' ? 'flex-end' : 'flex-start',
-              maxWidth: '90%',
-              background: m.role === 'user' ? '#065f46' : 'var(--surface)',
-              border: '1px solid var(--border)',
+              maxWidth: '88%',
+              background: m.role === 'user' ? '#10b981' : '#ffffff',
+              color: m.role === 'user' ? '#ffffff' : 'var(--text)',
+              border: m.role === 'user' ? 'none' : '1px solid var(--border)',
               borderRadius: 14,
               padding: '10px 13px',
             }}
           >
-            <div className="row" style={{ gap: 6, marginBottom: 4 }}>
-              {m.role === 'bot' && <Bot size={15} color="#10b981" />}
-              <span style={{ fontSize: 12, fontWeight: 700, color: '#94a3b8' }}>
+            <div className="row" style={{ gap: 5, marginBottom: 3 }}>
+              {m.role === 'bot' && <Bot size={14} color="#10b981" />}
+              <span style={{ fontSize: 11, fontWeight: 700, opacity: 0.7 }}>
                 {m.role === 'user' ? 'Siz' : 'Shukrona AI'}
               </span>
             </div>
@@ -111,14 +112,15 @@ export default function ChatbotTab() {
                   <div
                     key={p.id}
                     style={{
-                      background: 'var(--bg)',
+                      background: '#f8fafc',
                       border: '1px solid var(--border)',
                       borderRadius: 10,
                       padding: 8,
                       fontSize: 13,
+                      color: 'var(--text)',
                     }}
                   >
-                    <b>{p.name}</b> — 📊 {p.stock} {p.unit}
+                    <b>{p.name}</b> — 📊 <b>{p.stock} {p.unit}</b>
                     {p.plu ? ` | PLU: ${p.plu}` : ''}
                     {p.cost > 0 || p.sell > 0 ? ` | 💰 ${fmt(p.cost)} / 🏷 ${fmt(p.sell)}` : ''}
                     <div className="muted" style={{ fontSize: 11 }}>
@@ -135,16 +137,17 @@ export default function ChatbotTab() {
                   marginTop: 8,
                   padding: 10,
                   borderRadius: 10,
-                  background: 'rgba(245, 158, 11, 0.12)',
-                  border: '1px solid rgba(245, 158, 11, 0.4)',
+                  background: '#fffbeb',
+                  border: '1px solid #fde68a',
+                  color: '#0f172a',
                 }}
               >
-                <div style={{ fontWeight: 700, fontSize: 13, color: '#fcd34d' }}>⚠️ {m.confirm.title}</div>
+                <div style={{ fontWeight: 700, fontSize: 13, color: '#b45309' }}>⚠️ {m.confirm.title}</div>
                 <div style={{ whiteSpace: 'pre-line', fontSize: 13, margin: '6px 0' }}>{m.confirm.details}</div>
                 {m.confirm.resolved ? (
-                  <div style={{ fontWeight: 600, fontSize: 13, color: '#6ee7b7' }}>{m.confirm.resolved}</div>
+                  <div style={{ fontWeight: 600, fontSize: 13, color: '#047857' }}>{m.confirm.resolved}</div>
                 ) : (
-                  <div className="row">
+                  <div className="row" style={{ flexWrap: 'wrap' }}>
                     <button
                       className="btn btn-primary btn-sm"
                       onClick={() => handleConfirm(idx, m.confirm!.id, true)}
@@ -168,7 +171,7 @@ export default function ChatbotTab() {
 
       <div className="row">
         <input
-          placeholder="Buyruq yozing (masalan: non nechta bor, shunga 10 ta qosh)..."
+          placeholder="Xabar yozing (masalan: omborda nechta non bor)..."
           value={input}
           onChange={(e) => setInput(e.target.value)}
           onKeyDown={(e) => e.key === 'Enter' && sendMsg()}

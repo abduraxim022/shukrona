@@ -467,10 +467,15 @@ app.post('/api/chat', requireAuth, async (req, res) => {
 
     if (action === 'check_stock') {
       const q = (intent.query || text).trim();
-      const items = await bito.searchProducts(q, 8);
-      const enriched = await Promise.all(items.slice(0, 6).map((it) => enrichProduct(it, whNames, catMap, supMap, true)));
-      if (!enriched.length) return res.json({ reply: `😕 «${q}» bo'yicha mahsulot topilmadi.` });
-      return res.json({ reply: `📦 «${q}» bo'yicha ${enriched.length} ta topildi:`, products: enriched, last_product: enriched[0] });
+      const items = await bito.searchProducts(q, 12);
+      const enriched = await Promise.all(items.slice(0, 8).map((it) => enrichProduct(it, whNames, catMap, supMap, true)));
+      if (!enriched.length) return res.json({ reply: `😕 «${q}» bo'yicha omborda mahsulot topilmadi.` });
+      const lines = enriched.map((p, i) => `${i + 1}. ${p.name} — ${p.stock} ${p.unit}${p.sell ? ` (${p.sell.toLocaleString()} so'm)` : ''}`);
+      return res.json({
+        reply: `📦 «${q}» bo'yicha ombor qoldig'i:\n${lines.join('\n')}`,
+        products: enriched,
+        last_product: enriched[0],
+      });
     }
 
     if (action === 'check_plu' || action === 'latest_plu') {
