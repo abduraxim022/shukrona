@@ -141,7 +141,7 @@ app.get('/api/products/search', requireAuth, async (req, res) => {
       if (one) items = [one];
     }
     if (!items.length) items = await bito.searchProducts(q, 24);
-    const enriched = await Promise.all(items.slice(0, 20).map((it) => enrichProduct(it, whNames, catMap, supMap, true)));
+    const enriched = await Promise.all(items.slice(0, 10).map((it) => enrichProduct(it, whNames, catMap, supMap, true)));
     res.json({ items: enriched });
   } catch (e) {
     res.status(500).json({ detail: e.message });
@@ -496,7 +496,7 @@ app.post('/api/chat', requireAuth, async (req, res) => {
             pluMin: intent.min_plu !== null && intent.min_plu !== undefined ? Number(intent.min_plu) : null,
             pluMax: intent.max_plu !== null && intent.max_plu !== undefined ? Number(intent.max_plu) : null,
           });
-      const enriched = await Promise.all(items.slice(0, 20).map((it) => enrichProduct(it, whNames, catMap, supMap, true)));
+      const enriched = await Promise.all(items.slice(0, 10).map((it) => enrichProduct(it, whNames, catMap, supMap, true)));
       return res.json({ reply: enriched.length ? `${enriched.length} ta PLU topildi:` : 'PLU topilmadi.', products: enriched });
     }
 
@@ -504,7 +504,7 @@ app.post('/api/chat', requireAuth, async (req, res) => {
       const cat = bito.matchCategory(intent.query || '', await bito.getCategories());
       if (!cat) return res.json({ reply: `"${intent.query}" kategoriyasi topilmadi.` });
       const items = await bito.getProductsByCategory(cat._id || cat.id, 30);
-      const enriched = await Promise.all(items.slice(0, 20).map((it) => enrichProduct(it, whNames, catMap, supMap, true)));
+      const enriched = await Promise.all(items.slice(0, 10).map((it) => enrichProduct(it, whNames, catMap, supMap, true)));
       return res.json({ reply: `${cat.name}: ${enriched.length} ta`, products: enriched });
     }
 
@@ -512,7 +512,7 @@ app.post('/api/chat', requireAuth, async (req, res) => {
       const sup = bito.matchSupplierByQuery(intent.query || '', await bito.getSuppliers());
       if (!sup) return res.json({ reply: `"${intent.query}" taminotchisi topilmadi.` });
       const items = await bito.getProductsBySupplier(sup._id || sup.id, 30);
-      const enriched = await Promise.all(items.slice(0, 20).map((it) => enrichProduct(it, whNames, catMap, supMap, true)));
+      const enriched = await Promise.all(items.slice(0, 10).map((it) => enrichProduct(it, whNames, catMap, supMap, true)));
       return res.json({ reply: `${sup.name}: ${enriched.length} ta`, products: enriched });
     }
 
@@ -719,5 +719,7 @@ app.post('/api/chat/confirm', requireAuth, async (req, res) => {
 });
 
 app.listen(PORT, '0.0.0.0', () => {
-  console.log(`🚀 Shukrona Taminot Node.js Backend http://0.0.0.0:${PORT} da ishga tushdi`);
+  console.log(`Shukrona Taminot Node.js Backend http://0.0.0.0:${PORT} da ishga tushdi`);
+  // Server ishga tushishi bilan keshni oldindan yuklash
+  Promise.all([getMaps(), bito.getAllProductsCached(), bito.getPriceIds()]).catch(() => {});
 });

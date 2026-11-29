@@ -165,17 +165,25 @@ export async function deleteProduct(productId) {
 
 // ── Caches ──
 let categoriesCache = [];
+let suppliersCache = [];
+let suppliersCacheTs = 0;
+let unitsCache = [];
 let warehousesCache = {};
 let priceIdsCache = {};
 let productsCache = [];
 let productsCacheTs = 0;
+let productsFetchPromise = null;
+const productDetailsCache = new Map(); // pid -> { cost, sell, extraSupplier, ts }
 
 export function invalidateProductsCache() {
   productsCacheTs = 0;
+  productDetailsCache.clear();
 }
 
 export async function getUnits() {
-  return (await bitoGet('/units-of-measure/get-all')).data || [];
+  if (unitsCache.length) return unitsCache;
+  unitsCache = (await bitoGet('/units-of-measure/get-all')).data || [];
+  return unitsCache;
 }
 
 export function unitMap(units) {
@@ -200,6 +208,8 @@ export async function getSuppliers(search = '') {
     const d = await bitoPost('/supplier/get-paging', { page: 1, limit: 200, search });
     return d?.data?.data || [];
   }
+  const now = Date.now();
+  if (suppliersCache.length && now - suppliersCacheTs < 300_000) return suppliersCache;
   const all = [];
   let page = 1;
   while (true) {
@@ -210,6 +220,8 @@ export async function getSuppliers(search = '') {
     if (!batch.length || all.length >= total || page >= 10) break;
     page++;
   }
+  suppliersCache = all;
+  suppliersCacheTs = Date.now();
   return all;
 }
 
@@ -250,6 +262,10 @@ export async function getPriceIds() {
 const purchaseSupplierCache = new Map();
 
 export async function getProductPricesAndSupplier(productId, needSupplier = false) {
+  const cached = productDetailsCache.get(productId);
+  if (cached && Date.now() - cached.ts < 180_000 && (!needSupplier || cached.supChecked)) {
+    return { cost: cached.cost, sell: cached.sell, extraSupplier: cached.extraSupplier };
+  }
   let cost = 0, sell = 0, extraSupplier = '';
   try {
     const pids = await getPriceIds();
@@ -284,6 +300,7 @@ export async function getProductPricesAndSupplier(productId, needSupplier = fals
       }
     }
   } catch {}
+  productDetailsCache.set(productId, { cost, sell, extraSupplier, supChecked: needSupplier, ts: Date.now() });
   return { cost, sell, extraSupplier };
 }
 
@@ -295,22 +312,34 @@ export async function getProductPrices(productId) {
 export async function getAllProductsCached() {
   const now = Date.now();
   if (productsCache.length && now - productsCacheTs < 600_000) return productsCache;
-  const first = await bitoPost('/product/get-paging', { page: 1, limit: 200 });
-  const batch1 = first?.data?.data || [];
-  const total = Number(first?.data?.total || batch1.length);
-  const all = [...batch1];
-  const pages = Math.min(30, Math.ceil(total / 200));
-  if (pages >= 2) {
-    const rest = await Promise.all(
-      Array.from({ length: pages - 1 }, (_, i) =>
-        bitoPost('/product/get-paging', { page: i + 2, limit: 200 }).then((r) => r?.data?.data || []).catch(() => [])
-      )
-    );
-    for (const b of rest) all.push(...b);
-  }
-  productsCache = all;
-  productsCacheTs = Date.now();
-  return all;
+  if (productsFetchPromise) return productsFetchPromise;
+  productsFetchPromise = (async () => {
+    try {
+      const first = await bitoPost('/product/get-paging', { page: 1, limit: 200 });
+      const batch1 = first?.data?.data || [];
+      const total = Number(first?.data?.total || batch1.length);
+      const all = [...batch1];
+      const pages = Math.min(30, Math.ceil(total / 200));
+      if (pages >= 2) {
+        const rest = await Promise.all(
+          Array.from({ length: pages - 1 }, (_, i) =>
+            bitoPost('/product/get-paging', { page: i + 2, limit: 200 }).then((r) => r?.data?.data || []).catch(() => [])
+          )
+        );
+        for (const b of rest) all.push(...b);
+      }
+      for (const it of all) {
+        it._norm = normSearch(it.name || '');
+        it._bc = String(it.barcode || it.barcodes?.[0]?.barcode || '');
+      }
+      productsCache = all;
+      productsCacheTs = Date.now();
+      return all;
+    } finally {
+      productsFetchPromise = null;
+    }
+  })();
+  return productsFetchPromise;
 }
 
 export function extractStock(item) {
@@ -372,12 +401,18 @@ export async function searchProducts(query, limit = 30) {
   const all = await getAllProductsCached();
   const scored = [];
   for (const it of all) {
-    const bc = String(it.barcode || '');
+    const bc = it._bc ?? String(it.barcode || '');
     if (q === bc) {
       scored.push({ s: 6.0, it });
     } else {
-      const sc = fuzzyMatchScore(qn, normSearch(it.name || ''));
-      if (sc > 0) scored.push({ s: sc, it });
+      const nameNorm = it._norm ?? normSearch(it.name || '');
+      if (nameNorm.includes(qn)) {
+        const sc = nameNorm === qn ? 5.0 : (nameNorm.startsWith(qn) ? 4.2 : 3.6);
+        scored.push({ s: sc, it });
+      } else {
+        const sc = fuzzyMatchScore(qn, nameNorm);
+        if (sc > 0) scored.push({ s: sc, it });
+      }
     }
   }
   scored.sort((a, b) => {
@@ -624,11 +659,15 @@ export async function updateProduct(productId, { newName = null, newPlu = null, 
 export async function createSupplier(name, phone = '') {
   const body = { name: toLatin(name), type: 'natural', organization_ids: [ORG_ID] };
   if (phone) body.phone_number = phone.trim();
-  return (await bitoPost('/supplier/create', body)).data || {};
+  const res = (await bitoPost('/supplier/create', body)).data || {};
+  suppliersCacheTs = 0;
+  return res;
 }
 
 export async function updateSupplierName(supplierId, newName) {
-  return (await bitoPost('/supplier/update', { _id: supplierId, name: toLatin(newName) })).data || {};
+  const res = (await bitoPost('/supplier/update', { _id: supplierId, name: toLatin(newName) })).data || {};
+  suppliersCacheTs = 0;
+  return res;
 }
 
 export async function createCategory(name) {
