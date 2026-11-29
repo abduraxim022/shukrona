@@ -242,6 +242,7 @@ export default function AddProductTab({ meta }: Props) {
             <SearchSelect
               value={supplierId}
               onChange={setSupplierId}
+              placement="top"
               emptyOption={{ value: 'none', label: 'Taminotchisiz' }}
               options={meta.suppliers.map((s) => ({ value: s.id, label: s.name }))}
               searchPlaceholder="Taminotchi qidirish..."

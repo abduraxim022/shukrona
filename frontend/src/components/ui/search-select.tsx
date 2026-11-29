@@ -14,6 +14,7 @@ interface SearchSelectProps {
   placeholder?: string;
   searchPlaceholder?: string;
   emptyOption?: SelectOption;
+  placement?: 'auto' | 'top' | 'bottom';
   className?: string;
 }
 
@@ -24,11 +25,29 @@ export function SearchSelect({
   placeholder = 'Tanlang...',
   searchPlaceholder = 'Qidirish...',
   emptyOption,
+  placement = 'auto',
   className,
 }: SearchSelectProps) {
   const [open, setOpen] = useState(false);
+  const [openUp, setOpenUp] = useState(placement === 'top');
   const [query, setQuery] = useState('');
   const wrapRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    function computeDir() {
+      if (placement === 'top') { setOpenUp(true); return; }
+      if (placement === 'bottom') { setOpenUp(false); return; }
+      const rect = wrapRef.current?.getBoundingClientRect();
+      if (!rect) return;
+      const vh = window.visualViewport?.height || window.innerHeight;
+      setOpenUp(vh - rect.bottom < 220 && rect.top > vh - rect.bottom);
+    }
+    if (open) {
+      computeDir();
+      window.visualViewport?.addEventListener('resize', computeDir);
+    }
+    return () => window.visualViewport?.removeEventListener('resize', computeDir);
+  }, [open, placement]);
 
   useEffect(() => {
     function handleOutside(e: MouseEvent) {
@@ -62,7 +81,12 @@ export function SearchSelect({
       </button>
 
       {open && (
-        <div className="absolute z-50 mt-1.5 w-full rounded-xl border border-zinc-200 bg-white p-1.5 shadow-lg">
+        <div
+          className={cn(
+            'absolute z-50 w-full rounded-xl border border-zinc-200 bg-white p-1.5 shadow-lg',
+            openUp ? 'bottom-full mb-1.5' : 'top-full mt-1.5'
+          )}
+        >
           <div className="flex items-center gap-1.5 border-b border-zinc-100 px-2 pb-1.5 mb-1">
             <Search className="h-3.5 w-3.5 text-zinc-400 shrink-0" />
             <input
