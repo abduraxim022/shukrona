@@ -67,28 +67,8 @@ export default function ChatbotTab() {
     }
   }
 
-  const quickPrompts = [
-    'omborda nechta non bor',
-    'eng oxirgi qoshilgan plular',
-    '300 dan 400 gacha plular',
-  ];
-
   return (
-    <div className="flex flex-col gap-2.5 h-[calc(100dvh-146px)] min-h-[360px]">
-      <div className="flex items-center gap-1.5 overflow-x-auto pb-0.5">
-        {quickPrompts.map((qp) => (
-          <Button
-            key={qp}
-            variant="outline"
-            size="sm"
-            className="rounded-full shrink-0 text-xs"
-            onClick={() => sendMsg(qp)}
-          >
-            {qp}
-          </Button>
-        ))}
-      </div>
-
+    <div className="flex flex-col gap-2.5 h-[calc(100dvh-136px)] min-h-[380px]">
       <div className="flex-1 overflow-y-auto rounded-xl border border-zinc-200 bg-zinc-50 p-3 flex flex-col gap-2.5">
         {messages.map((m, idx) => (
           <div
