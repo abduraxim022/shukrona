@@ -2,6 +2,9 @@ import { useState } from 'react';
 import { Camera, Check, Plus, Search } from 'lucide-react';
 import { apiFetch, fmt } from '../api';
 import type { MetaData, Product } from '../api';
+import { Button } from './ui/button';
+import { Card, CardContent } from './ui/card';
+import { Input, Select } from './ui/input';
 import BarcodeScannerModal from './BarcodeScannerModal';
 
 interface Props {
@@ -22,11 +25,12 @@ export default function AddProductTab({ meta }: Props) {
   const [qty, setQty] = useState('1');
   const [cost, setCost] = useState('0');
   const [sell, setSell] = useState('0');
-  const [supplierId, setSupplierId] = useState('none'); // Default: Taminotchisiz!
+  const [supplierId, setSupplierId] = useState('none');
 
   const [scanTarget, setScanTarget] = useState<'barcode' | 'search' | null>(null);
   const [saving, setSaving] = useState(false);
   const [status, setStatus] = useState('');
+  const [statusOk, setStatusOk] = useState(true);
 
   async function findExisting(qOverride?: string) {
     const q = (qOverride ?? searchQ).trim();
@@ -39,11 +43,13 @@ export default function AddProductTab({ meta }: Props) {
   async function handleSave() {
     setStatus('');
     if (isNew && !name.trim()) {
-      setStatus('❌ Mahsulot nomini kiriting.');
+      setStatusOk(false);
+      setStatus('Mahsulot nomini kiriting.');
       return;
     }
     if (!isNew && !selectedExisting) {
-      setStatus('❌ Mavjud mahsulotni tanlang.');
+      setStatusOk(false);
+      setStatus('Mavjud mahsulotni tanlang.');
       return;
     }
     setSaving(true);
@@ -63,7 +69,8 @@ export default function AddProductTab({ meta }: Props) {
           supplier_id: supplierId === 'none' ? '' : supplierId,
         }),
       });
-      setStatus(`✅ Saqlandi! (ID: ${res.product_id})`);
+      setStatusOk(true);
+      setStatus(`Saqlandi (ID: ${res.product_id})`);
       setName('');
       setBarcode('');
       setPlu('');
@@ -72,7 +79,8 @@ export default function AddProductTab({ meta }: Props) {
       setSell('0');
       setSelectedExisting(null);
     } catch (e: any) {
-      setStatus('❌ ' + e.message);
+      setStatusOk(false);
+      setStatus(e.message);
     } finally {
       setSaving(false);
     }
@@ -81,134 +89,153 @@ export default function AddProductTab({ meta }: Props) {
   const costNum = parseFloat(cost) || 0;
 
   return (
-    <div className="col">
-      <div className="row">
-        <button className={`pill ${isNew ? 'active' : ''}`} onClick={() => setIsNew(true)}>
-          <Plus size={14} /> Yangi mahsulot yaratish
-        </button>
-        <button className={`pill ${!isNew ? 'active' : ''}`} onClick={() => setIsNew(false)}>
-          <Search size={14} /> Mavjud mahsulotga qo'shish
-        </button>
+    <div className="flex flex-col gap-3">
+      <div className="flex items-center gap-1.5">
+        <Button
+          variant={isNew ? 'default' : 'outline'}
+          size="sm"
+          className="rounded-full"
+          onClick={() => setIsNew(true)}
+        >
+          <Plus className="h-3.5 w-3.5" />
+          <span>Yangi mahsulot</span>
+        </Button>
+        <Button
+          variant={!isNew ? 'default' : 'outline'}
+          size="sm"
+          className="rounded-full"
+          onClick={() => setIsNew(false)}
+        >
+          <Search className="h-3.5 w-3.5" />
+          <span>Mavjudga qo'shish</span>
+        </Button>
       </div>
 
-      <div className="card col">
-        {!isNew ? (
-          <div className="col">
-            <span className="label">Ombordan mahsulot qidirish</span>
-            <div className="row">
-              <input
-                placeholder="Nom yoki shtrix-kod..."
-                value={searchQ}
-                onChange={(e) => setSearchQ(e.target.value)}
-                onKeyDown={(e) => e.key === 'Enter' && findExisting()}
-              />
-              <button className="btn btn-secondary" onClick={() => setScanTarget('search')}><Camera size={18} /></button>
-              <button className="btn btn-primary" onClick={() => findExisting()}><Search size={16} /></button>
-            </div>
-            {matches.length > 0 && (
-              <select
-                value={selectedExisting?.id || ''}
-                onChange={(e) => setSelectedExisting(matches.find((m) => m.id === e.target.value) || null)}
-              >
-                <option value="">Tanlang...</option>
-                {matches.map((m) => (
-                  <option key={m.id} value={m.id}>{m.name} (qoldiq: {m.stock} {m.unit})</option>
-                ))}
-              </select>
-            )}
-          </div>
-        ) : (
-          <>
-            <div>
-              <span className="label">Mahsulot nomi</span>
-              <input placeholder="Masalan: Andalus kolbasa 1kg" value={name} onChange={(e) => setName(e.target.value)} />
-            </div>
-
-            <div className="row" style={{ flexWrap: 'wrap' }}>
-              <div style={{ flex: 1, minWidth: 140 }}>
-                <span className="label">O'lchov birligi</span>
-                <select value={unitId} onChange={(e) => setUnitId(e.target.value)}>
-                  {meta.units.map((u) => (
-                    <option key={u.id} value={u.id}>{u.name}</option>
-                  ))}
-                </select>
+      <Card>
+        <CardContent className="p-4 flex flex-col gap-3">
+          {!isNew ? (
+            <div className="flex flex-col gap-2">
+              <label className="text-xs font-medium text-zinc-500">Ombordan mahsulot qidirish</label>
+              <div className="flex gap-2">
+                <Input
+                  placeholder="Nom yoki shtrix-kod..."
+                  value={searchQ}
+                  onChange={(e) => setSearchQ(e.target.value)}
+                  onKeyDown={(e) => e.key === 'Enter' && findExisting()}
+                />
+                <Button variant="outline" size="icon" onClick={() => setScanTarget('search')}>
+                  <Camera className="h-4 w-4" />
+                </Button>
+                <Button size="icon" onClick={() => findExisting()}>
+                  <Search className="h-4 w-4" />
+                </Button>
               </div>
-              <div style={{ flex: 1, minWidth: 160 }}>
-                <span className="label">Kategoriya</span>
-                <select value={categoryId} onChange={(e) => setCategoryId(e.target.value)}>
-                  <option value="">Kategoriyasiz</option>
-                  {meta.categories.map((c) => (
-                    <option key={c.id} value={c.id}>{c.name}</option>
+              {matches.length > 0 && (
+                <Select
+                  value={selectedExisting?.id || ''}
+                  onChange={(e) => setSelectedExisting(matches.find((m) => m.id === e.target.value) || null)}
+                >
+                  <option value="">Tanlang...</option>
+                  {matches.map((m) => (
+                    <option key={m.id} value={m.id}>{m.name} (qoldiq: {m.stock} {m.unit})</option>
                   ))}
-                </select>
-              </div>
+                </Select>
+              )}
             </div>
+          ) : (
+            <>
+              <div>
+                <label className="text-xs font-medium text-zinc-500 mb-1 block">Mahsulot nomi</label>
+                <Input placeholder="Masalan: Andalus kolbasa 1kg" value={name} onChange={(e) => setName(e.target.value)} />
+              </div>
 
-            <div className="row" style={{ flexWrap: 'wrap' }}>
-              <div style={{ flex: 2, minWidth: 200 }}>
-                <span className="label">Shtrix-kod (kamera bilan skanerlang)</span>
-                <div className="row">
-                  <input placeholder="Shtrix-kod raqami..." value={barcode} onChange={(e) => setBarcode(e.target.value)} />
-                  <button className="btn btn-primary" onClick={() => setScanTarget('barcode')} title="Kamerani ochish">
-                    <Camera size={18} /> Skaner
-                  </button>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                <div>
+                  <label className="text-xs font-medium text-zinc-500 mb-1 block">O'lchov birligi</label>
+                  <Select value={unitId} onChange={(e) => setUnitId(e.target.value)}>
+                    {meta.units.map((u) => (
+                      <option key={u.id} value={u.id}>{u.name}</option>
+                    ))}
+                  </Select>
+                </div>
+                <div>
+                  <label className="text-xs font-medium text-zinc-500 mb-1 block">Kategoriya</label>
+                  <Select value={categoryId} onChange={(e) => setCategoryId(e.target.value)}>
+                    <option value="">Kategoriyasiz</option>
+                    {meta.categories.map((c) => (
+                      <option key={c.id} value={c.id}>{c.name}</option>
+                    ))}
+                  </Select>
                 </div>
               </div>
-              <div style={{ flex: 1, minWidth: 110 }}>
-                <span className="label">PLU (ixtiyoriy)</span>
-                <input placeholder="Masalan: 318" value={plu} onChange={(e) => setPlu(e.target.value)} />
+
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                <div className="sm:col-span-2">
+                  <label className="text-xs font-medium text-zinc-500 mb-1 block">Shtrix-kod</label>
+                  <div className="flex gap-2">
+                    <Input placeholder="Shtrix-kod raqami..." value={barcode} onChange={(e) => setBarcode(e.target.value)} />
+                    <Button variant="outline" onClick={() => setScanTarget('barcode')}>
+                      <Camera className="h-4 w-4" />
+                      <span className="hidden sm:inline">Skaner</span>
+                    </Button>
+                  </div>
+                </div>
+                <div>
+                  <label className="text-xs font-medium text-zinc-500 mb-1 block">PLU (ixtiyoriy)</label>
+                  <Input placeholder="318" value={plu} onChange={(e) => setPlu(e.target.value)} />
+                </div>
               </div>
+            </>
+          )}
+
+          <div className="grid grid-cols-3 gap-2">
+            <div>
+              <label className="text-xs font-medium text-zinc-500 mb-1 block">Miqdor</label>
+              <Input type="number" value={qty} onChange={(e) => setQty(e.target.value)} />
             </div>
-          </>
-        )}
-
-        <div className="row" style={{ flexWrap: 'wrap' }}>
-          <div style={{ flex: 1, minWidth: 100 }}>
-            <span className="label">Miqdor (0 = faqat yaratish)</span>
-            <input type="number" value={qty} onChange={(e) => setQty(e.target.value)} />
+            <div>
+              <label className="text-xs font-medium text-zinc-500 mb-1 block">Kelish</label>
+              <Input type="number" value={cost} onChange={(e) => setCost(e.target.value)} />
+            </div>
+            <div>
+              <label className="text-xs font-medium text-zinc-500 mb-1 block">Sotish</label>
+              <Input type="number" value={sell} onChange={(e) => setSell(e.target.value)} />
+            </div>
           </div>
-          <div style={{ flex: 1, minWidth: 120 }}>
-            <span className="label">Kelish narxi</span>
-            <input type="number" value={cost} onChange={(e) => setCost(e.target.value)} />
+
+          {costNum > 0 && (
+            <div className="flex flex-wrap gap-1.5">
+              {[15, 20, 25, 30].map((pct) => {
+                const v = Math.round((costNum * (1 + pct / 100)) / 100) * 100;
+                return (
+                  <Button key={pct} variant="outline" size="sm" onClick={() => setSell(String(v))}>
+                    +{pct}% ({fmt(v)})
+                  </Button>
+                );
+              })}
+            </div>
+          )}
+
+          <div>
+            <label className="text-xs font-medium text-zinc-500 mb-1 block">Taminotchi (ixtiyoriy)</label>
+            <Select value={supplierId} onChange={(e) => setSupplierId(e.target.value)}>
+              <option value="none">Taminotchisiz</option>
+              {meta.suppliers.map((s) => (
+                <option key={s.id} value={s.id}>{s.name}</option>
+              ))}
+            </Select>
           </div>
-          <div style={{ flex: 1, minWidth: 120 }}>
-            <span className="label">Sotish narxi</span>
-            <input type="number" value={sell} onChange={(e) => setSell(e.target.value)} />
-          </div>
-        </div>
 
-        {costNum > 0 && (
-          <div className="row" style={{ flexWrap: 'wrap' }}>
-            {[15, 20, 25, 30].map((pct) => {
-              const v = Math.round((costNum * (1 + pct / 100)) / 100) * 100;
-              return (
-                <button key={pct} className="btn btn-secondary btn-sm" onClick={() => setSell(String(v))}>
-                  +{pct}% ({fmt(v)})
-                </button>
-              );
-            })}
-          </div>
-        )}
+          <Button onClick={handleSave} disabled={saving} className="w-full">
+            <Check className="h-4 w-4" />
+            <span>{saving ? 'Saqlanmoqda...' : 'Saqlash'}</span>
+          </Button>
 
-        <div>
-          <span className="label">Taminotchi (majburiy emas!)</span>
-          <select value={supplierId} onChange={(e) => setSupplierId(e.target.value)}>
-            <option value="none">🚫 Taminotchisiz (ixtiyoriy)</option>
-            {meta.suppliers.map((s) => (
-              <option key={s.id} value={s.id}>{s.name}</option>
-            ))}
-          </select>
-        </div>
-
-        <button className="btn btn-primary" onClick={handleSave} disabled={saving}>
-          <Check size={18} />
-          <span>{saving ? 'Saqlanmoqda...' : 'Bito.uz ga saqlash'}</span>
-        </button>
-
-        {status && (
-          <div style={{ fontSize: 14, color: status.startsWith('✅') ? '#6ee7b7' : '#fca5a5' }}>{status}</div>
-        )}
-      </div>
+          {status && (
+            <p className={`text-xs font-medium ${statusOk ? 'text-emerald-700' : 'text-red-600'}`}>{status}</p>
+          )}
+        </CardContent>
+      </Card>
 
       {scanTarget && (
         <BarcodeScannerModal

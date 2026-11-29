@@ -2,6 +2,9 @@ import { useEffect, useState } from 'react';
 import { Bot, FileText, Lock, LogOut, Package, PlusCircle, Store } from 'lucide-react';
 import { apiFetch, setToken } from './api';
 import type { MetaData } from './api';
+import { Button } from './components/ui/button';
+import { Card, CardContent } from './components/ui/card';
+import { Input } from './components/ui/input';
 import WarehouseTab from './components/WarehouseTab';
 import InvoiceTab from './components/InvoiceTab';
 import AddProductTab from './components/AddProductTab';
@@ -51,7 +54,7 @@ export default function App() {
       setAuthed(true);
       loadMeta();
     } catch (err: any) {
-      setPinErr(err.message || 'PIN noto\'g\'ri');
+      setPinErr(err.message || "PIN kod noto'g'ri");
     }
   }
 
@@ -64,56 +67,77 @@ export default function App() {
 
   if (authed === null) {
     return (
-      <div style={{ minHeight: '100vh', display: 'grid', placeItems: 'center' }}>
-        <div className="muted">⏳ Yuklanmoqda...</div>
+      <div className="min-h-dvh grid place-items-center text-sm text-zinc-500">
+        Yuklanmoqda...
       </div>
     );
   }
 
   if (!authed) {
     return (
-      <div style={{ minHeight: '100vh', display: 'grid', placeItems: 'center', padding: 16 }}>
-        <form onSubmit={handleLogin} className="card col" style={{ width: '100%', maxWidth: 360, padding: 24, gap: 14 }}>
-          <div className="row" style={{ justifyContent: 'center' }}>
-            <div className="brand-badge"><Lock size={18} /></div>
-            <div style={{ fontWeight: 700, fontSize: 18 }}>Shukrona Taminot</div>
-          </div>
-          <div className="muted" style={{ textAlign: 'center' }}>Kirish uchun PIN kodni kiriting</div>
-          <input
-            type="password"
-            inputMode="numeric"
-            placeholder="PIN kod..."
-            value={pin}
-            onChange={(e) => setPin(e.target.value)}
-            autoFocus
-          />
-          {pinErr && <div style={{ color: '#fca5a5', fontSize: 13 }}>{pinErr}</div>}
-          <button type="submit" className="btn btn-primary">Kirish</button>
-        </form>
+      <div className="min-h-dvh grid place-items-center p-4 bg-zinc-50">
+        <Card className="w-full max-w-sm">
+          <CardContent className="p-6">
+            <form onSubmit={handleLogin} className="flex flex-col gap-4">
+              <div className="flex flex-col items-center gap-2 text-center">
+                <div className="h-10 w-10 rounded-xl bg-zinc-900 text-white grid place-items-center">
+                  <Lock className="h-5 w-5" />
+                </div>
+                <h1 className="text-lg font-semibold tracking-tight">Shukrona Taminot</h1>
+                <p className="text-xs text-zinc-500">Kirish uchun PIN kodni kiriting</p>
+              </div>
+              <Input
+                type="password"
+                inputMode="numeric"
+                placeholder="PIN kod"
+                value={pin}
+                onChange={(e) => setPin(e.target.value)}
+                autoFocus
+              />
+              {pinErr && <p className="text-xs text-red-600">{pinErr}</p>}
+              <Button type="submit" className="w-full">Kirish</Button>
+            </form>
+          </CardContent>
+        </Card>
       </div>
     );
   }
 
+  const navItems: { id: Tab; label: string; icon: typeof Package }[] = [
+    { id: 'warehouse', label: 'Ombor', icon: Package },
+    { id: 'invoice', label: 'Nakladnoy', icon: FileText },
+    { id: 'add', label: "Qo'shish", icon: PlusCircle },
+    { id: 'chat', label: 'AI Chat', icon: Bot },
+  ];
+
   return (
-    <div className="app-shell">
-      <header className="topbar">
-        <div className="brand">
-          <div className="brand-badge"><Store size={18} /></div>
-          <div>
-            <div>Shukrona Taminot</div>
-            <div className="muted" style={{ fontSize: 11 }}>
-              {meta?.warehouse_name || 'Shukrona Premium'}
+    <div className="min-h-dvh flex flex-col pb-[calc(64px+env(safe-area-inset-bottom))]">
+      <header className="sticky top-0 z-30 border-b border-zinc-200 bg-white/90 backdrop-blur-md">
+        <div className="max-w-5xl mx-auto px-3 sm:px-4 h-14 flex items-center justify-between gap-3">
+          <div className="flex items-center gap-2.5 min-w-0">
+            <div className="h-8 w-8 rounded-lg bg-zinc-900 text-white grid place-items-center shrink-0">
+              <Store className="h-4 w-4" />
+            </div>
+            <div className="min-w-0">
+              <div className="text-sm font-semibold leading-tight truncate">Shukrona Taminot</div>
+              <div className="text-[11px] text-zinc-500 truncate">
+                {meta?.warehouse_name || 'Shukrona Premium'}
+              </div>
             </div>
           </div>
+          <Button variant="ghost" size="sm" onClick={handleLogout} title="Chiqish">
+            <LogOut className="h-4 w-4" />
+          </Button>
         </div>
-        <button className="btn btn-secondary btn-sm" onClick={handleLogout} title="Chiqish">
-          <LogOut size={15} />
-        </button>
       </header>
 
-      <main className="container">
+      <main className="max-w-5xl w-full mx-auto px-3 sm:px-4 py-3 sm:py-4 flex-1">
         {!meta ? (
-          <div className="card muted">⏳ Bito.uz ma'lumotlari yuklanmoqda...</div>
+          <Card>
+            <CardContent className="p-6 text-sm text-zinc-500">
+              Bito.uz ma'lumotlari yuklanmoqda...
+            </CardContent>
+          </Card>
         ) : (
           <>
             {tab === 'warehouse' && <WarehouseTab meta={meta} onRefreshMeta={loadMeta} />}
@@ -124,23 +148,25 @@ export default function App() {
         )}
       </main>
 
-      <nav className="bottom-nav">
-        <button className={`nav-item ${tab === 'warehouse' ? 'active' : ''}`} onClick={() => setTab('warehouse')}>
-          <Package size={20} />
-          <span>Ombor</span>
-        </button>
-        <button className={`nav-item ${tab === 'invoice' ? 'active' : ''}`} onClick={() => setTab('invoice')}>
-          <FileText size={20} />
-          <span>Nakladnoy</span>
-        </button>
-        <button className={`nav-item ${tab === 'add' ? 'active' : ''}`} onClick={() => setTab('add')}>
-          <PlusCircle size={20} />
-          <span>Qo'shish</span>
-        </button>
-        <button className={`nav-item ${tab === 'chat' ? 'active' : ''}`} onClick={() => setTab('chat')}>
-          <Bot size={20} />
-          <span>AI Chat</span>
-        </button>
+      <nav className="fixed bottom-0 inset-x-0 z-40 border-t border-zinc-200 bg-white/95 backdrop-blur-md pb-[env(safe-area-inset-bottom)]">
+        <div className="max-w-5xl mx-auto grid grid-cols-4 h-15">
+          {navItems.map((item) => {
+            const Icon = item.icon;
+            const active = tab === item.id;
+            return (
+              <button
+                key={item.id}
+                onClick={() => setTab(item.id)}
+                className={`flex flex-col items-center justify-center gap-1 text-[11px] font-medium transition-colors cursor-pointer ${
+                  active ? 'text-zinc-950' : 'text-zinc-400 hover:text-zinc-700'
+                }`}
+              >
+                <Icon className={`h-5 w-5 ${active ? 'stroke-[2.25]' : 'stroke-[1.75]'}`} />
+                <span>{item.label}</span>
+              </button>
+            );
+          })}
+        </div>
       </nav>
     </div>
   );

@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { Html5Qrcode } from 'html5-qrcode';
 import { Camera, ImagePlus, X } from 'lucide-react';
 import { apiFetch } from '../api';
+import { Button } from './ui/button';
 
 interface Props {
   onDetected: (barcode: string) => void;
@@ -32,7 +33,7 @@ export default function BarcodeScannerModal({ onDetected, onClose }: Props) {
       },
       () => {}
     ).catch((e) => {
-      setError('Kamerani ochib bo\'lmadi (HTTPS yoki ruxsat kerak). Pastdan rasm yuklashingiz mumkin: ' + String(e));
+      setError("Kamerani ochib bo'lmadi. Pastdan rasm yuklashingiz mumkin: " + String(e));
     });
 
     return () => {
@@ -57,7 +58,7 @@ export default function BarcodeScannerModal({ onDetected, onClose }: Props) {
       if (res.barcode) {
         onDetected(res.barcode);
       } else {
-        setError('Rasmdan shtrix-kod raqami o\'qilmadi. Yaqinroq qilib qayta urining.');
+        setError("Rasmdan shtrix-kod o'qilmadi. Yaqinroq qilib qayta urining.");
       }
     } catch (err: any) {
       setError(err.message || 'Xato');
@@ -67,38 +68,37 @@ export default function BarcodeScannerModal({ onDetected, onClose }: Props) {
   }
 
   return (
-    <div className="modal-backdrop" onClick={onClose}>
-      <div className="modal-box col" onClick={(e) => e.stopPropagation()}>
-        <div className="row" style={{ justifyContent: 'space-between' }}>
-          <div className="row" style={{ fontWeight: 700 }}>
-            <Camera size={18} color="#10b981" />
+    <div
+      className="fixed inset-0 z-50 bg-black/50 backdrop-blur-xs flex items-end sm:items-center justify-center sm:p-4"
+      onClick={onClose}
+    >
+      <div
+        className="w-full max-w-md bg-white border border-zinc-200 rounded-t-2xl sm:rounded-2xl p-4 flex flex-col gap-3"
+        onClick={(e) => e.stopPropagation()}
+      >
+        <div className="flex items-center justify-between">
+          <div className="flex items-center gap-2 text-sm font-semibold">
+            <Camera className="h-4 w-4 text-zinc-700" />
             <span>Shtrix-kod skaneri</span>
           </div>
-          <button className="btn btn-secondary btn-sm" onClick={onClose}>
-            <X size={16} />
-          </button>
+          <Button variant="ghost" size="sm" onClick={onClose}>
+            <X className="h-4 w-4" />
+          </Button>
         </div>
 
-        <div
-          id="qr-reader-box"
-          style={{
-            width: '100%',
-            minHeight: 240,
-            borderRadius: 12,
-            overflow: 'hidden',
-            background: '#020617',
-          }}
-        />
+        <div id="qr-reader-box" className="w-full min-h-[240px] rounded-xl overflow-hidden bg-zinc-950" />
 
         {error && (
-          <div style={{ fontSize: 13, color: '#fca5a5', background: 'rgba(239,68,68,0.12)', padding: 10, borderRadius: 10 }}>
+          <div className="text-xs text-red-700 bg-red-50 border border-red-200 p-2.5 rounded-lg">
             {error}
           </div>
         )}
 
-        <label className="btn btn-secondary" style={{ width: '100%' }}>
-          <ImagePlus size={16} />
-          <span>{busyImg ? 'AI o\'qiyapti...' : 'Yoki rasmdan AI bilan o\'qish'}</span>
+        <label className="w-full">
+          <span className="inline-flex w-full h-10 items-center justify-center gap-2 rounded-lg border border-zinc-200 bg-zinc-50 hover:bg-zinc-100 text-sm font-medium cursor-pointer">
+            <ImagePlus className="h-4 w-4" />
+            <span>{busyImg ? "AI o'qiyapti..." : "Yoki rasmdan AI bilan o'qish"}</span>
+          </span>
           <input type="file" accept="image/*" capture="environment" hidden onChange={handlePhotoFallback} disabled={busyImg} />
         </label>
       </div>

@@ -227,8 +227,9 @@ export async function getPriceIds() {
   for (const p of list) {
     const pid = p._id || p.id;
     const pname = (p.name || '').toLowerCase();
-    if (['tannarx', 'kelish', 'zakup', 'cost', 'приход'].some((w) => pname.includes(w))) res.tannarx = pid;
-    else if (['sotuv', 'sotish', 'rozn', 'продаж', 'asosiy'].some((w) => pname.includes(w))) res.sotuv = pid;
+    const ptype = (p.type || '').toLowerCase();
+    if (ptype === 'income' || ['tannarx', 'kelish', 'zakup', 'cost', 'приход'].some((w) => pname.includes(w))) res.tannarx = pid;
+    else if (ptype === 'sale' || ['sotuv', 'sotish', 'rozn', 'продаж', 'asosiy'].some((w) => pname.includes(w))) res.sotuv = pid;
   }
   if (!res.tannarx && PRICE_ID) res.tannarx = PRICE_ID;
   if (!res.sotuv && list.length) {
@@ -241,12 +242,14 @@ export async function getPriceIds() {
   return res;
 }
 
-export async function getProductPrices(productId) {
-  let cost = 0, sell = 0;
+const purchaseSupplierCache = new Map();
+
+export async function getProductPricesAndSupplier(productId, needSupplier = false) {
+  let cost = 0, sell = 0, extraSupplier = '';
   try {
     const pids = await getPriceIds();
     const [priceRes, stockRes] = await Promise.all([
-      bitoPost('/product-price/get-paging', { page: 1, limit: 20, product_id: productId }).catch(() => ({})),
+      bitoPost('/price/items/get-paging', { page: 1, limit: 10, organization_id: ORG_ID, product_id: productId }).catch(() => ({})),
       bitoPost('/product-stock/get-paging', { page: 1, limit: 5, product_id: productId }).catch(() => ({})),
     ]);
     for (const row of priceRes?.data?.data || []) {
@@ -254,15 +257,33 @@ export async function getProductPrices(productId) {
       const amt = Number(row.amount || 0);
       if (rpid === pids.tannarx) cost = amt;
       else if (rpid === pids.sotuv) sell = amt;
-      else if (cost === 0 && amt > 0) cost = amt;
     }
-    if (cost === 0) {
-      for (const srow of stockRes?.data?.data || []) {
+    const stockRows = stockRes?.data?.data || [];
+    for (const srow of stockRows) {
+      if (cost === 0) {
         const c = Number(srow.cost || srow.initial_cost || 0);
-        if (c > 0) { cost = c; break; }
+        if (c > 0) cost = c;
+      }
+      if (needSupplier && !extraSupplier && srow.purchase_id) {
+        const purId = srow.purchase_id;
+        if (purchaseSupplierCache.has(purId)) {
+          extraSupplier = purchaseSupplierCache.get(purId);
+        } else {
+          try {
+            const pur = (await bitoGet(`/purchase/get-by-id/${purId}`)).data || {};
+            const sname = pur.supplier?.name || '';
+            purchaseSupplierCache.set(purId, sname);
+            extraSupplier = sname;
+          } catch {}
+        }
       }
     }
   } catch {}
+  return { cost, sell, extraSupplier };
+}
+
+export async function getProductPrices(productId) {
+  const { cost, sell } = await getProductPricesAndSupplier(productId, false);
   return { cost, sell };
 }
 

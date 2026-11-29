@@ -2,6 +2,10 @@ import { useState } from 'react';
 import { Camera, CheckCircle2, FileImage, Trash2, Upload } from 'lucide-react';
 import { apiFetch, fmt } from '../api';
 import type { InvoiceItem, MetaData } from '../api';
+import { Badge } from './ui/badge';
+import { Button } from './ui/button';
+import { Card, CardContent } from './ui/card';
+import { Input, Select } from './ui/input';
 import BarcodeScannerModal from './BarcodeScannerModal';
 
 interface Props {
@@ -17,6 +21,7 @@ export default function InvoiceTab({ meta }: Props) {
   const [analyzing, setAnalyzing] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [resultMsg, setResultMsg] = useState('');
+  const [resultOk, setResultOk] = useState(true);
   const [scanIdx, setScanIdx] = useState<number | null>(null);
 
   async function handleFile(e: React.ChangeEvent<HTMLInputElement>) {
@@ -35,14 +40,14 @@ export default function InvoiceTab({ meta }: Props) {
       setItems(res.products);
       setSuggestedSups(res.suggested_suppliers);
       setSupHint(res.supplier_hint || '');
-      if (res.suggested_suppliers.length) {
-        setSupplierId(res.suggested_suppliers[0].id);
-      } else {
-        setSupplierId('none');
+      setSupplierId(res.suggested_suppliers.length ? res.suggested_suppliers[0].id : 'none');
+      if (!res.products.length) {
+        setResultOk(false);
+        setResultMsg('Rasmdan mahsulot topilmadi.');
       }
-      if (!res.products.length) setResultMsg('😕 Rasmdan mahsulot topilmadi.');
     } catch (err: any) {
-      setResultMsg('❌ ' + err.message);
+      setResultOk(false);
+      setResultMsg(err.message || 'Xato yuz berdi');
     } finally {
       setAnalyzing(false);
     }
@@ -79,14 +84,16 @@ export default function InvoiceTab({ meta }: Props) {
           discount: parseFloat(discount) || 0,
         }),
       });
+      setResultOk(true);
       setResultMsg(
-        `✅ Muvaffaqiyatli kiritildi! (${res.count} ta mahsulot)\n` +
-        (res.new_ok.length ? `🆕 Yangi yaratildi: ${res.new_ok.join(', ')}\n` : '') +
-        (res.new_fail.length ? `❌ Xato: ${res.new_fail.join(', ')}` : '')
+        `Muvaffaqiyatli kiritildi (${res.count} ta mahsulot).` +
+        (res.new_ok.length ? `\nYangi yaratildi: ${res.new_ok.join(', ')}` : '') +
+        (res.new_fail.length ? `\nXato: ${res.new_fail.join(', ')}` : '')
       );
       setItems([]);
     } catch (err: any) {
-      setResultMsg('❌ ' + err.message);
+      setResultOk(false);
+      setResultMsg(err.message);
     } finally {
       setSubmitting(false);
     }
@@ -95,39 +102,45 @@ export default function InvoiceTab({ meta }: Props) {
   const totalSum = items.filter((i) => !i.skip).reduce((s, i) => s + i.quantity * i.purchase_price, 0);
 
   return (
-    <div className="col">
-      <div className="card col">
-        <div className="row" style={{ justifyContent: 'space-between', flexWrap: 'wrap' }}>
+    <div className="flex flex-col gap-3">
+      <Card>
+        <CardContent className="p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
           <div>
-            <div style={{ fontWeight: 700, fontSize: 16 }}>📸 Nakladnoy / Faktura yuklash</div>
-            <div className="muted">AI o'qiydi va ombordagi o'xshash mahsulotlarga (masalan: crystall gel → gel crysatl) avtomatik moslaydi</div>
+            <h2 className="text-sm font-semibold">Nakladnoy yuklash</h2>
+            <p className="text-xs text-zinc-500 mt-0.5">
+              AI o'qiydi va ombordagi o'xshash mahsulotlarga moslaydi
+            </p>
           </div>
-          <label className="btn btn-primary">
-            <Upload size={16} />
-            <span>{analyzing ? 'AI tahlil qilmoqda...' : 'Rasm tanlash / Kamera'}</span>
+          <label>
+            <span className="inline-flex h-10 items-center justify-center gap-2 rounded-lg bg-zinc-900 px-4 text-sm font-medium text-white hover:bg-zinc-800 cursor-pointer">
+              <Upload className="h-4 w-4" />
+              <span>{analyzing ? 'Tahlil qilinmoqda...' : 'Rasm tanlash'}</span>
+            </span>
             <input type="file" accept="image/*" hidden onChange={handleFile} disabled={analyzing} />
           </label>
-        </div>
-      </div>
+        </CardContent>
+      </Card>
 
       {resultMsg && (
-        <div className="card" style={{ whiteSpace: 'pre-line', borderColor: resultMsg.startsWith('✅') ? '#10b981' : '#ef4444' }}>
-          {resultMsg}
-        </div>
+        <Card className={resultOk ? 'border-emerald-300 bg-emerald-50/50' : 'border-red-300 bg-red-50/50'}>
+          <CardContent className="p-3.5 text-sm whitespace-pre-line">{resultMsg}</CardContent>
+        </Card>
       )}
 
       {items.length > 0 && (
         <>
-          <div className="card col">
-            <div className="row" style={{ flexWrap: 'wrap' }}>
-              <div style={{ flex: 2, minWidth: 220 }}>
-                <span className="label">Taminotchi {supHint ? `(Fakturada: ${supHint})` : ''}</span>
-                <select value={supplierId} onChange={(e) => setSupplierId(e.target.value)}>
-                  <option value="none">🚫 Taminotchisiz</option>
+          <Card>
+            <CardContent className="p-3.5 grid grid-cols-1 sm:grid-cols-3 gap-3">
+              <div className="sm:col-span-2">
+                <label className="text-xs font-medium text-zinc-500 mb-1 block">
+                  Taminotchi {supHint ? `(Fakturada: ${supHint})` : ''}
+                </label>
+                <Select value={supplierId} onChange={(e) => setSupplierId(e.target.value)}>
+                  <option value="none">Taminotchisiz</option>
                   {suggestedSups.length > 0 && (
-                    <optgroup label="AI tavsiya qilgan">
+                    <optgroup label="Tavsiya etilgan">
                       {suggestedSups.map((s) => (
-                        <option key={`sug-${s.id}`} value={s.id}>⭐ {s.name}</option>
+                        <option key={`sug-${s.id}`} value={s.id}>{s.name}</option>
                       ))}
                     </optgroup>
                   )}
@@ -136,145 +149,146 @@ export default function InvoiceTab({ meta }: Props) {
                       <option key={s.id} value={s.id}>{s.name}</option>
                     ))}
                   </optgroup>
-                </select>
+                </Select>
               </div>
-              <div style={{ flex: 1, minWidth: 140 }}>
-                <span className="label">Chegirma (so'm)</span>
-                <input type="number" value={discount} onChange={(e) => setDiscount(e.target.value)} />
+              <div>
+                <label className="text-xs font-medium text-zinc-500 mb-1 block">Chegirma (so'm)</label>
+                <Input type="number" value={discount} onChange={(e) => setDiscount(e.target.value)} />
               </div>
-            </div>
-          </div>
+            </CardContent>
+          </Card>
 
-          <div className="col">
+          <div className="flex flex-col gap-2.5">
             {items.map((it, idx) => (
-              <div
-                key={idx}
-                className="card col"
-                style={{ opacity: it.skip ? 0.45 : 1, borderColor: it.is_new ? 'rgba(245,158,11,0.5)' : 'rgba(16,185,129,0.4)' }}
-              >
-                <div className="row" style={{ justifyContent: 'space-between' }}>
-                  <div className="row">
-                    <span className={`badge ${it.is_new ? 'badge-amber' : 'badge-green'}`}>
-                      {it.is_new ? '🆕 Yangi' : '📦 Omborda bor'}
-                    </span>
-                    <span className="muted">#{idx + 1}</span>
+              <Card key={idx} className={it.skip ? 'opacity-50' : ''}>
+                <CardContent className="p-3.5 flex flex-col gap-3">
+                  <div className="flex items-center justify-between">
+                    <div className="flex items-center gap-2">
+                      <Badge variant={it.is_new ? 'outline' : 'success'}>
+                        {it.is_new ? 'Yangi mahsulot' : 'Omborda mavjud'}
+                      </Badge>
+                      <span className="text-xs text-zinc-400">#{idx + 1}</span>
+                    </div>
+                    <Button variant="ghost" size="sm" onClick={() => updateItem(idx, { skip: !it.skip })}>
+                      <Trash2 className="h-3.5 w-3.5" />
+                      <span>{it.skip ? 'Qaytarish' : 'Olib tashlash'}</span>
+                    </Button>
                   </div>
-                  <button
-                    className="btn btn-danger btn-sm"
-                    onClick={() => updateItem(idx, { skip: !it.skip })}
-                  >
-                    <Trash2 size={14} /> {it.skip ? 'Qaytarish' : 'Olib tashlash'}
-                  </button>
-                </div>
 
-                {/* Match selector */}
-                <div>
-                  <span className="label">Ombordagi mos mahsulot (o'zgartirish mumkin):</span>
-                  <select
-                    value={it.is_new ? '__new__' : it.matched_id}
-                    onChange={(e) => {
-                      const val = e.target.value;
-                      if (val === '__new__') {
-                        updateItem(idx, { is_new: true, matched_id: '', matched_name: '' });
-                      } else {
-                        const c = it.candidates.find((x) => x.id === val);
-                        updateItem(idx, {
-                          is_new: false,
-                          matched_id: val,
-                          matched_name: c?.name || '',
-                          matched_stock: c?.stock || 0,
-                        });
-                      }
-                    }}
-                  >
-                    {it.candidates.map((c) => (
-                      <option key={c.id} value={c.id}>
-                        ✅ {c.name} (qoldiq: {c.stock} {c.unit})
-                      </option>
-                    ))}
-                    <option value="__new__">🆕 Yangi mahsulot sifatida yaratish</option>
-                  </select>
-                </div>
+                  <div>
+                    <label className="text-xs font-medium text-zinc-500 mb-1 block">Ombordagi mos mahsulot</label>
+                    <Select
+                      value={it.is_new ? '__new__' : it.matched_id}
+                      onChange={(e) => {
+                        const val = e.target.value;
+                        if (val === '__new__') {
+                          updateItem(idx, { is_new: true, matched_id: '', matched_name: '' });
+                        } else {
+                          const c = it.candidates.find((x) => x.id === val);
+                          updateItem(idx, {
+                            is_new: false,
+                            matched_id: val,
+                            matched_name: c?.name || '',
+                            matched_stock: c?.stock || 0,
+                          });
+                        }
+                      }}
+                    >
+                      {it.candidates.map((c) => (
+                        <option key={c.id} value={c.id}>
+                          {c.name} (qoldiq: {c.stock} {c.unit})
+                        </option>
+                      ))}
+                      <option value="__new__">Yangi mahsulot sifatida yaratish</option>
+                    </Select>
+                  </div>
 
-                <div className="row" style={{ flexWrap: 'wrap' }}>
-                  <div style={{ flex: 2, minWidth: 180 }}>
-                    <span className="label">Nomi</span>
-                    <input value={it.ai_name} onChange={(e) => updateItem(idx, { ai_name: e.target.value })} />
+                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                    <div className="col-span-2 sm:col-span-1">
+                      <label className="text-xs font-medium text-zinc-500 mb-1 block">Nomi</label>
+                      <Input value={it.ai_name} onChange={(e) => updateItem(idx, { ai_name: e.target.value })} />
+                    </div>
+                    <div>
+                      <label className="text-xs font-medium text-zinc-500 mb-1 block">Miqdor ({it.unit_label})</label>
+                      <Input
+                        type="number"
+                        value={it.quantity}
+                        onChange={(e) => updateItem(idx, { quantity: parseFloat(e.target.value) || 0 })}
+                      />
+                    </div>
+                    <div>
+                      <label className="text-xs font-medium text-zinc-500 mb-1 block">Kelish narxi</label>
+                      <Input
+                        type="number"
+                        value={it.purchase_price}
+                        onChange={(e) => updateItem(idx, { purchase_price: parseFloat(e.target.value) || 0 })}
+                      />
+                    </div>
+                    <div>
+                      <label className="text-xs font-medium text-zinc-500 mb-1 block">Sotish narxi</label>
+                      <Input
+                        type="number"
+                        value={it.selling_price}
+                        onChange={(e) => updateItem(idx, { selling_price: parseFloat(e.target.value) || 0 })}
+                      />
+                    </div>
                   </div>
-                  <div style={{ flex: 1, minWidth: 90 }}>
-                    <span className="label">Miqdor ({it.unit_label})</span>
-                    <input
-                      type="number"
-                      value={it.quantity}
-                      onChange={(e) => updateItem(idx, { quantity: parseFloat(e.target.value) || 0 })}
-                    />
-                  </div>
-                  <div style={{ flex: 1, minWidth: 110 }}>
-                    <span className="label">Kelish narxi</span>
-                    <input
-                      type="number"
-                      value={it.purchase_price}
-                      onChange={(e) => updateItem(idx, { purchase_price: parseFloat(e.target.value) || 0 })}
-                    />
-                  </div>
-                  <div style={{ flex: 1, minWidth: 110 }}>
-                    <span className="label">Sotish narxi</span>
-                    <input
-                      type="number"
-                      value={it.selling_price}
-                      onChange={(e) => updateItem(idx, { selling_price: parseFloat(e.target.value) || 0 })}
-                    />
-                  </div>
-                </div>
 
-                {it.is_new && (
-                  <div className="row" style={{ flexWrap: 'wrap' }}>
-                    <div style={{ flex: 1, minWidth: 170 }}>
-                      <span className="label">Shtrix-kod (kamera bilan skanerlang)</span>
-                      <div className="row">
-                        <input
-                          placeholder="Shtrix-kod..."
-                          value={it.barcode}
-                          onChange={(e) => updateItem(idx, { barcode: e.target.value })}
-                        />
-                        <button className="btn btn-secondary" onClick={() => setScanIdx(idx)}>
-                          <Camera size={18} />
-                        </button>
+                  {it.is_new && (
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                      <div>
+                        <label className="text-xs font-medium text-zinc-500 mb-1 block">Shtrix-kod</label>
+                        <div className="flex gap-2">
+                          <Input
+                            placeholder="Shtrix-kod..."
+                            value={it.barcode}
+                            onChange={(e) => updateItem(idx, { barcode: e.target.value })}
+                          />
+                          <Button variant="outline" size="icon" onClick={() => setScanIdx(idx)}>
+                            <Camera className="h-4 w-4" />
+                          </Button>
+                        </div>
+                      </div>
+                      <div>
+                        <label className="text-xs font-medium text-zinc-500 mb-1 block">Kategoriya</label>
+                        <Select value={it.category_id} onChange={(e) => updateItem(idx, { category_id: e.target.value })}>
+                          <option value="">Kategoriyasiz</option>
+                          {meta.categories.map((c) => (
+                            <option key={c.id} value={c.id}>{c.name}</option>
+                          ))}
+                        </Select>
                       </div>
                     </div>
-                    <div style={{ flex: 1, minWidth: 160 }}>
-                      <span className="label">Kategoriya</span>
-                      <select value={it.category_id} onChange={(e) => updateItem(idx, { category_id: e.target.value })}>
-                        <option value="">Kategoriyasiz</option>
-                        {meta.categories.map((c) => (
-                          <option key={c.id} value={c.id}>{c.name}</option>
-                        ))}
-                      </select>
-                    </div>
-                  </div>
-                )}
-              </div>
+                  )}
+                </CardContent>
+              </Card>
             ))}
           </div>
 
-          <div className="card row" style={{ justifyContent: 'space-between', flexWrap: 'wrap' }}>
-            <div>
-              <div className="muted">Jami summa:</div>
-              <div style={{ fontWeight: 700, fontSize: 18 }}>{fmt(totalSum - (parseFloat(discount) || 0))} so'm</div>
-            </div>
-            <button className="btn btn-primary" onClick={submitInvoice} disabled={submitting}>
-              <CheckCircle2 size={18} />
-              <span>{submitting ? 'Kiritilmoqda...' : 'Bito.uz ga kiritish'}</span>
-            </button>
-          </div>
+          <Card>
+            <CardContent className="p-4 flex flex-wrap items-center justify-between gap-3">
+              <div>
+                <div className="text-xs text-zinc-500">Jami summa</div>
+                <div className="text-lg font-semibold">{fmt(totalSum - (parseFloat(discount) || 0))} so'm</div>
+              </div>
+              <Button onClick={submitInvoice} disabled={submitting}>
+                <CheckCircle2 className="h-4 w-4" />
+                <span>{submitting ? 'Kiritilmoqda...' : 'Bito.uz ga kiritish'}</span>
+              </Button>
+            </CardContent>
+          </Card>
         </>
       )}
 
       {!items.length && !analyzing && (
-        <div className="card col" style={{ alignItems: 'center', padding: 36, textAlign: 'center' }}>
-          <FileImage size={40} color="#64748b" />
-          <div className="muted">Nakladnoy rasmini yuklang — barcha mahsulotlarni jadvalda tahrirlab bir tugma bilan kiritasiz.</div>
-        </div>
+        <Card>
+          <CardContent className="p-10 flex flex-col items-center text-center gap-2 text-zinc-400">
+            <FileImage className="h-9 w-9 stroke-[1.5]" />
+            <p className="text-sm text-zinc-500 max-w-sm">
+              Nakladnoy rasmini yuklang — mahsulotlarni tekshirib bir tugma bilan kiritasiz.
+            </p>
+          </CardContent>
+        </Card>
       )}
 
       {scanIdx !== null && (

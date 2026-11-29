@@ -1,13 +1,16 @@
 import { useRef, useState } from 'react';
-import { Bot, Check, Send, X } from 'lucide-react';
+import { AlertTriangle, Bot, Check, Send, X } from 'lucide-react';
 import { apiFetch, fmt } from '../api';
 import type { ChatConfirm, ChatMessage, Product } from '../api';
+import { Badge } from './ui/badge';
+import { Button } from './ui/button';
+import { Input } from './ui/input';
 
 export default function ChatbotTab() {
   const [messages, setMessages] = useState<ChatMessage[]>([
     {
       role: 'bot',
-      text: 'Salom! Men Shukrona Taminot AI yordamchisiman. Ombordagi qoldiq, narx, PLU, qo\'shish, nom/kategoriya o\'zgartirish — xohlagan buyrug\'ingizni yozing. Har bir o\'zgartirishdan oldin sizdan tasdiq so\'rayman.',
+      text: "Salom. Ombordagi qoldiq, narx, PLU, qo'shish, o'chirish, nom yoki kategoriya o'zgartirish — xohlagan buyrug'ingizni yozing. Har bir o'zgartirishdan oldin ruxsat so'rayman.",
     },
   ]);
   const [input, setInput] = useState('');
@@ -40,7 +43,7 @@ export default function ChatbotTab() {
       ]);
       setTimeout(() => endRef.current?.scrollIntoView({ behavior: 'smooth' }), 60);
     } catch (e: any) {
-      setMessages((prev) => [...prev, { role: 'bot', text: '❌ ' + e.message }]);
+      setMessages((prev) => [...prev, { role: 'bot', text: e.message }]);
     } finally {
       setSending(false);
     }
@@ -65,66 +68,62 @@ export default function ChatbotTab() {
   }
 
   const quickPrompts = [
+    'omborda nechta non bor',
     'eng oxirgi qoshilgan plular',
-    '300 dan 400 gacha plularni chiqar',
-    'dudlangan maxsulotlardagi barchasini bosh harfi katta bolsin',
+    '300 dan 400 gacha plular',
   ];
 
   return (
-    <div className="col" style={{ height: 'calc(100dvh - 140px)', minHeight: 360 }}>
-      <div className="row" style={{ overflowX: 'auto', paddingBottom: 2 }}>
+    <div className="flex flex-col gap-2.5 h-[calc(100dvh-146px)] min-h-[360px]">
+      <div className="flex items-center gap-1.5 overflow-x-auto pb-0.5">
         {quickPrompts.map((qp) => (
-          <button key={qp} className="pill" onClick={() => sendMsg(qp)}>
+          <Button
+            key={qp}
+            variant="outline"
+            size="sm"
+            className="rounded-full shrink-0 text-xs"
+            onClick={() => sendMsg(qp)}
+          >
             {qp}
-          </button>
+          </Button>
         ))}
       </div>
 
-      <div
-        className="card col"
-        style={{ flex: 1, overflowY: 'auto', gap: 10, padding: 12, background: '#f1f5f9' }}
-      >
+      <div className="flex-1 overflow-y-auto rounded-xl border border-zinc-200 bg-zinc-50 p-3 flex flex-col gap-2.5">
         {messages.map((m, idx) => (
           <div
             key={idx}
-            style={{
-              alignSelf: m.role === 'user' ? 'flex-end' : 'flex-start',
-              maxWidth: '88%',
-              background: m.role === 'user' ? '#10b981' : '#ffffff',
-              color: m.role === 'user' ? '#ffffff' : 'var(--text)',
-              border: m.role === 'user' ? 'none' : '1px solid var(--border)',
-              borderRadius: 14,
-              padding: '10px 13px',
-            }}
+            className={`max-w-[88%] rounded-xl px-3.5 py-2.5 text-sm ${
+              m.role === 'user'
+                ? 'self-end bg-zinc-900 text-zinc-50'
+                : 'self-start bg-white border border-zinc-200 text-zinc-900'
+            }`}
           >
-            <div className="row" style={{ gap: 5, marginBottom: 3 }}>
-              {m.role === 'bot' && <Bot size={14} color="#10b981" />}
-              <span style={{ fontSize: 11, fontWeight: 700, opacity: 0.7 }}>
-                {m.role === 'user' ? 'Siz' : 'Shukrona AI'}
-              </span>
+            <div className="flex items-center gap-1.5 mb-1 text-[11px] font-medium opacity-60">
+              {m.role === 'bot' && <Bot className="h-3.5 w-3.5" />}
+              <span>{m.role === 'user' ? 'Siz' : 'Shukrona AI'}</span>
             </div>
 
-            <div style={{ whiteSpace: 'pre-line', fontSize: 14 }}>{m.text}</div>
+            <div className="whitespace-pre-line leading-relaxed">{m.text}</div>
 
             {m.products && m.products.length > 0 && (
-              <div className="col" style={{ marginTop: 8, gap: 6 }}>
+              <div className="mt-2.5 flex flex-col gap-2">
                 {m.products.map((p) => (
-                  <div
-                    key={p.id}
-                    style={{
-                      background: '#f8fafc',
-                      border: '1px solid var(--border)',
-                      borderRadius: 10,
-                      padding: 8,
-                      fontSize: 13,
-                      color: 'var(--text)',
-                    }}
-                  >
-                    <b>{p.name}</b> — 📊 <b>{p.stock} {p.unit}</b>
-                    {p.plu ? ` | PLU: ${p.plu}` : ''}
-                    {p.cost > 0 || p.sell > 0 ? ` | 💰 ${fmt(p.cost)} / 🏷 ${fmt(p.sell)}` : ''}
-                    <div className="muted" style={{ fontSize: 11 }}>
-                      📂 {p.category_name} • 🏭 {p.supplier_names.join(', ') || '—'}
+                  <div key={p.id} className="rounded-lg border border-zinc-200 bg-zinc-50 p-2.5 text-xs flex flex-col gap-1">
+                    <div className="font-semibold text-zinc-900">{p.name}</div>
+                    <div className="flex flex-wrap gap-1">
+                      <Badge variant={p.stock > 0 ? 'success' : 'secondary'}>
+                        Qoldiq: {p.stock} {p.unit}
+                      </Badge>
+                      {p.plu && <Badge variant="outline">PLU: {p.plu}</Badge>}
+                      {p.barcode && <Badge variant="outline">{p.barcode}</Badge>}
+                    </div>
+                    <div className="text-zinc-600">
+                      Kelish: <b>{p.cost > 0 ? `${fmt(p.cost)} so'm` : '—'}</b> | Sotish:{' '}
+                      <b>{p.sell > 0 ? `${fmt(p.sell)} so'm` : '—'}</b>
+                    </div>
+                    <div className="text-zinc-500">
+                      {p.category_name} • {p.supplier_names.join(', ') || "Taminotchi ko'rsatilmagan"}
                     </div>
                   </div>
                 ))}
@@ -132,34 +131,22 @@ export default function ChatbotTab() {
             )}
 
             {m.confirm && (
-              <div
-                style={{
-                  marginTop: 8,
-                  padding: 10,
-                  borderRadius: 10,
-                  background: '#fffbeb',
-                  border: '1px solid #fde68a',
-                  color: '#0f172a',
-                }}
-              >
-                <div style={{ fontWeight: 700, fontSize: 13, color: '#b45309' }}>⚠️ {m.confirm.title}</div>
-                <div style={{ whiteSpace: 'pre-line', fontSize: 13, margin: '6px 0' }}>{m.confirm.details}</div>
+              <div className="mt-2.5 rounded-lg border border-amber-200 bg-amber-50 p-3 text-zinc-900">
+                <div className="flex items-center gap-1.5 text-xs font-semibold text-amber-800">
+                  <AlertTriangle className="h-3.5 w-3.5" />
+                  <span>{m.confirm.title}</span>
+                </div>
+                <div className="whitespace-pre-line text-xs text-zinc-700 my-1.5">{m.confirm.details}</div>
                 {m.confirm.resolved ? (
-                  <div style={{ fontWeight: 600, fontSize: 13, color: '#047857' }}>{m.confirm.resolved}</div>
+                  <div className="text-xs font-semibold text-emerald-700">{m.confirm.resolved}</div>
                 ) : (
-                  <div className="row" style={{ flexWrap: 'wrap' }}>
-                    <button
-                      className="btn btn-primary btn-sm"
-                      onClick={() => handleConfirm(idx, m.confirm!.id, true)}
-                    >
-                      <Check size={14} /> Ha, tasdiqlayman
-                    </button>
-                    <button
-                      className="btn btn-danger btn-sm"
-                      onClick={() => handleConfirm(idx, m.confirm!.id, false)}
-                    >
-                      <X size={14} /> Bekor qilish
-                    </button>
+                  <div className="flex flex-wrap gap-2">
+                    <Button size="sm" onClick={() => handleConfirm(idx, m.confirm!.id, true)}>
+                      <Check className="h-3.5 w-3.5" /> Tasdiqlayman
+                    </Button>
+                    <Button variant="destructive" size="sm" onClick={() => handleConfirm(idx, m.confirm!.id, false)}>
+                      <X className="h-3.5 w-3.5" /> Bekor qilish
+                    </Button>
                   </div>
                 )}
               </div>
@@ -169,16 +156,16 @@ export default function ChatbotTab() {
         <div ref={endRef} />
       </div>
 
-      <div className="row">
-        <input
-          placeholder="Xabar yozing (masalan: omborda nechta non bor)..."
+      <div className="flex items-center gap-2">
+        <Input
+          placeholder="Buyruq yozing..."
           value={input}
           onChange={(e) => setInput(e.target.value)}
           onKeyDown={(e) => e.key === 'Enter' && sendMsg()}
         />
-        <button className="btn btn-primary" onClick={() => sendMsg()} disabled={sending}>
-          <Send size={18} />
-        </button>
+        <Button size="icon" onClick={() => sendMsg()} disabled={sending}>
+          <Send className="h-4 w-4" />
+        </Button>
       </div>
     </div>
   );

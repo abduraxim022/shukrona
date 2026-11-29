@@ -1,7 +1,11 @@
 import { useState } from 'react';
-import { Camera, Edit3, Folder, Factory, Hash, Search, Sparkles, X } from 'lucide-react';
+import { Barcode, Camera, Factory, Folder, Hash, Pencil, Search, Sparkles, X } from 'lucide-react';
 import { apiFetch, fmt } from '../api';
 import type { MetaData, Product } from '../api';
+import { Badge } from './ui/badge';
+import { Button } from './ui/button';
+import { Card, CardContent } from './ui/card';
+import { Input, Select } from './ui/input';
 import BarcodeScannerModal from './BarcodeScannerModal';
 
 interface Props {
@@ -23,7 +27,6 @@ export default function WarehouseTab({ meta, onRefreshMeta }: Props) {
   const [msg, setMsg] = useState('');
   const [scanFor, setScanFor] = useState<'search' | 'edit' | null>(null);
 
-  // Edit modal state
   const [editing, setEditing] = useState<Product | null>(null);
   const [edName, setEdName] = useState('');
   const [edPlu, setEdPlu] = useState('');
@@ -39,7 +42,7 @@ export default function WarehouseTab({ meta, onRefreshMeta }: Props) {
     try {
       const res = await apiFetch<{ items: Product[] }>(`/api/products/search?q=${encodeURIComponent(q)}`);
       setItems(res.items);
-      if (!res.items.length) setMsg(`«${q}» bo'yicha mahsulot topilmadi.`);
+      if (!res.items.length) setMsg(`"${q}" bo'yicha mahsulot topilmadi.`);
     } catch (e: any) {
       setMsg(e.message);
     } finally {
@@ -136,7 +139,7 @@ export default function WarehouseTab({ meta, onRefreshMeta }: Props) {
         )
       );
       if (!res.plu_saved) {
-        alert('Nom/shtrix-kod saqlandi, lekin Bito API mavjud mahsulot PLU sini saqlashga ruxsat bermadi.');
+        alert("Nom va shtrix-kod saqlandi, lekin Bito API mavjud mahsulot PLU sini yangilashga ruxsat bermadi.");
       }
       setEditing(null);
       onRefreshMeta();
@@ -160,16 +163,16 @@ export default function WarehouseTab({ meta, onRefreshMeta }: Props) {
         body: JSON.stringify(body),
       });
       if (prev.count === 0) {
-        alert('Barcha mahsulotlarning bosh harfi allaqachon katta harfda!');
+        alert('Barcha mahsulotlarning bosh harfi allaqachon katta harfda.');
         return;
       }
-      const sample = prev.preview.slice(0, 5).map((x) => `${x.old} → ${x.new}`).join('\n');
+      const sample = prev.preview.slice(0, 5).map((x) => `${x.old} -> ${x.new}`).join('\n');
       if (!confirm(`${prev.count} ta mahsulotning bosh harfi katta harfga o'zgartirilsinmi?\n\n${sample}`)) return;
       const done = await apiFetch<{ updated: number }>('/api/products/capitalize', {
         method: 'POST',
         body: JSON.stringify({ ...body, dry_run: false }),
       });
-      alert(`✅ ${done.updated} ta mahsulot yangilandi!`);
+      alert(`${done.updated} ta mahsulot yangilandi.`);
       if (mode === 'category' && selectedCat) loadByCategory(selectedCat);
       else if (mode === 'supplier' && selectedSup) loadBySupplier(selectedSup);
       else if (query.trim()) runSearch();
@@ -180,166 +183,216 @@ export default function WarehouseTab({ meta, onRefreshMeta }: Props) {
     }
   }
 
+  const tabs: { id: FilterMode; label: string; icon: typeof Search }[] = [
+    { id: 'search', label: 'Qidiruv', icon: Search },
+    { id: 'category', label: 'Kategoriyalar', icon: Folder },
+    { id: 'supplier', label: 'Taminotchilar', icon: Factory },
+    { id: 'plu', label: 'PLU', icon: Hash },
+  ];
+
   return (
-    <div className="col">
-      {/* Mode pills */}
-      <div className="row" style={{ overflowX: 'auto', paddingBottom: 2 }}>
-        <button className={`pill ${mode === 'search' ? 'active' : ''}`} onClick={() => setMode('search')}>
-          <Search size={14} /> Qidiruv
-        </button>
-        <button className={`pill ${mode === 'category' ? 'active' : ''}`} onClick={() => setMode('category')}>
-          <Folder size={14} /> Kategoriyalar
-        </button>
-        <button className={`pill ${mode === 'supplier' ? 'active' : ''}`} onClick={() => setMode('supplier')}>
-          <Factory size={14} /> Taminotchilar
-        </button>
-        <button className={`pill ${mode === 'plu' ? 'active' : ''}`} onClick={() => setMode('plu')}>
-          <Hash size={14} /> PLU kodlar
-        </button>
-      </div>
-
-      {/* Controls */}
-      <div className="card col">
-        {mode === 'search' && (
-          <div className="row">
-            <input
-              placeholder="Nom, shtrix-kod yoki PLU (masalan: crystall gel limon)"
-              value={query}
-              onChange={(e) => setQuery(e.target.value)}
-              onKeyDown={(e) => e.key === 'Enter' && runSearch()}
-            />
-            <button className="btn btn-secondary" onClick={() => setScanFor('search')} title="Shtrix-kod skaneri">
-              <Camera size={18} />
-            </button>
-            <button className="btn btn-primary" onClick={() => runSearch()} disabled={loading}>
-              <Search size={16} />
-            </button>
-          </div>
-        )}
-
-        {mode === 'category' && (
-          <div className="row" style={{ flexWrap: 'wrap' }}>
-            <select value={selectedCat} onChange={(e) => loadByCategory(e.target.value)} style={{ flex: 1 }}>
-              <option value="">Kategoriyani tanlang ({meta.categories.length} ta)...</option>
-              {meta.categories.map((c) => (
-                <option key={c.id} value={c.id}>{c.name}</option>
-              ))}
-            </select>
-            <button className="btn btn-secondary btn-sm" onClick={capitalizeScope} disabled={loading}>
-              <Sparkles size={14} /> Bosh harfni katta qilish
-            </button>
-          </div>
-        )}
-
-        {mode === 'supplier' && (
-          <div className="row" style={{ flexWrap: 'wrap' }}>
-            <select value={selectedSup} onChange={(e) => loadBySupplier(e.target.value)} style={{ flex: 1 }}>
-              <option value="">Taminotchini tanlang ({meta.suppliers.length} ta)...</option>
-              {meta.suppliers.map((s) => (
-                <option key={s.id} value={s.id}>{s.name}</option>
-              ))}
-            </select>
-            <button className="btn btn-secondary btn-sm" onClick={capitalizeScope} disabled={loading}>
-              <Sparkles size={14} /> Bosh harfni katta qilish
-            </button>
-          </div>
-        )}
-
-        {mode === 'plu' && (
-          <div className="row" style={{ flexWrap: 'wrap' }}>
-            <input placeholder="Dan (300)" value={pluMin} onChange={(e) => setPluMin(e.target.value)} style={{ width: 100 }} />
-            <input placeholder="Gacha (400)" value={pluMax} onChange={(e) => setPluMax(e.target.value)} style={{ width: 100 }} />
-            <button className="btn btn-primary btn-sm" onClick={() => loadPlu(false)} disabled={loading}>
-              Oraliqni ko'rish
-            </button>
-            <button className="btn btn-secondary btn-sm" onClick={() => loadPlu(true)} disabled={loading}>
-              Eng oxirgi PLU lar
-            </button>
-          </div>
-        )}
-      </div>
-
-      {loading && <div className="card muted">⏳ Yuklanmoqda...</div>}
-      {!loading && msg && <div className="card muted">{msg}</div>}
-
-      {/* Product cards */}
-      <div className="grid-cards">
-        {items.map((p) => {
-          const markup = p.cost > 0 && p.sell > 0 ? Math.round(((p.sell - p.cost) / p.cost) * 100) : 0;
+    <div className="flex flex-col gap-3">
+      {/* Minimal segmented filter pills */}
+      <div className="flex items-center gap-1.5 overflow-x-auto pb-0.5">
+        {tabs.map((t) => {
+          const Icon = t.icon;
+          const active = mode === t.id;
           return (
-            <div key={p.id} className="card col" style={{ gap: 8 }}>
-              <div className="row" style={{ justifyContent: 'space-between', alignItems: 'flex-start' }}>
-                <div style={{ fontWeight: 700, fontSize: 15 }}>{p.name}</div>
-                <button className="btn btn-secondary btn-sm" onClick={() => openEdit(p)}>
-                  <Edit3 size={14} />
-                </button>
-              </div>
-
-              <div className="row" style={{ flexWrap: 'wrap', gap: 6 }}>
-                <span className="badge badge-green">📊 {p.stock} {p.unit}</span>
-                {p.plu && <span className="badge badge-blue">PLU: {p.plu}</span>}
-                {p.barcode && <span className="badge badge-amber">{p.barcode}</span>}
-              </div>
-
-              {p.breakdown && p.breakdown.includes(',') && (
-                <div className="muted" style={{ fontSize: 12 }}>{p.breakdown}</div>
-              )}
-
-              {(p.cost > 0 || p.sell > 0) && (
-                <div className="row" style={{ justifyContent: 'space-between', fontSize: 13 }}>
-                  <span>💰 Kelish: <b>{fmt(p.cost)}</b></span>
-                  <span>
-                    🏷 Sotish: <b>{fmt(p.sell)}</b>
-                    {markup > 0 && <span style={{ color: '#6ee7b7' }}> (+{markup}%)</span>}
-                  </span>
-                </div>
-              )}
-
-              <div className="muted" style={{ fontSize: 12 }}>
-                📂 {p.category_name} • 🏭 {p.supplier_names.length ? p.supplier_names.join(', ') : 'Ko\'rsatilmagan'}
-              </div>
-            </div>
+            <Button
+              key={t.id}
+              variant={active ? 'default' : 'outline'}
+              size="sm"
+              onClick={() => setMode(t.id)}
+              className="rounded-full"
+            >
+              <Icon className="h-3.5 w-3.5" />
+              <span>{t.label}</span>
+            </Button>
           );
         })}
       </div>
 
-      {/* Edit Modal */}
+      {/* Controls */}
+      <Card>
+        <CardContent className="p-3">
+          {mode === 'search' && (
+            <div className="flex items-center gap-2">
+              <Input
+                placeholder="Mahsulot nomi, shtrix-kod yoki PLU..."
+                value={query}
+                onChange={(e) => setQuery(e.target.value)}
+                onKeyDown={(e) => e.key === 'Enter' && runSearch()}
+              />
+              <Button variant="outline" size="icon" onClick={() => setScanFor('search')} title="Shtrix-kod skaneri">
+                <Camera className="h-4 w-4" />
+              </Button>
+              <Button size="icon" onClick={() => runSearch()} disabled={loading}>
+                <Search className="h-4 w-4" />
+              </Button>
+            </div>
+          )}
+
+          {mode === 'category' && (
+            <div className="flex flex-wrap items-center gap-2">
+              <Select value={selectedCat} onChange={(e) => loadByCategory(e.target.value)} className="flex-1 min-w-[200px]">
+                <option value="">Kategoriyani tanlang ({meta.categories.length})</option>
+                {meta.categories.map((c) => (
+                  <option key={c.id} value={c.id}>{c.name}</option>
+                ))}
+              </Select>
+              <Button variant="outline" size="sm" onClick={capitalizeScope} disabled={loading}>
+                <Sparkles className="h-3.5 w-3.5" />
+                <span>Bosh harfni katta qilish</span>
+              </Button>
+            </div>
+          )}
+
+          {mode === 'supplier' && (
+            <div className="flex flex-wrap items-center gap-2">
+              <Select value={selectedSup} onChange={(e) => loadBySupplier(e.target.value)} className="flex-1 min-w-[200px]">
+                <option value="">Taminotchini tanlang ({meta.suppliers.length})</option>
+                {meta.suppliers.map((s) => (
+                  <option key={s.id} value={s.id}>{s.name}</option>
+                ))}
+              </Select>
+              <Button variant="outline" size="sm" onClick={capitalizeScope} disabled={loading}>
+                <Sparkles className="h-3.5 w-3.5" />
+                <span>Bosh harfni katta qilish</span>
+              </Button>
+            </div>
+          )}
+
+          {mode === 'plu' && (
+            <div className="flex flex-wrap items-center gap-2">
+              <Input placeholder="Dan (300)" value={pluMin} onChange={(e) => setPluMin(e.target.value)} className="w-24" />
+              <Input placeholder="Gacha (400)" value={pluMax} onChange={(e) => setPluMax(e.target.value)} className="w-24" />
+              <Button size="sm" onClick={() => loadPlu(false)} disabled={loading}>Ko'rish</Button>
+              <Button variant="outline" size="sm" onClick={() => loadPlu(true)} disabled={loading}>Oxirgi PLU lar</Button>
+            </div>
+          )}
+        </CardContent>
+      </Card>
+
+      {loading && <Card><CardContent className="p-4 text-sm text-zinc-500">Yuklanmoqda...</CardContent></Card>}
+      {!loading && msg && <Card><CardContent className="p-4 text-sm text-zinc-500">{msg}</CardContent></Card>}
+
+      {/* Product cards */}
+      <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5">
+        {items.map((p) => {
+          const markup = p.cost > 0 && p.sell > 0 ? Math.round(((p.sell - p.cost) / p.cost) * 100) : 0;
+          return (
+            <Card key={p.id}>
+              <CardContent className="p-3.5 flex flex-col gap-2.5">
+                <div className="flex items-start justify-between gap-2">
+                  <div className="min-w-0">
+                    <h3 className="text-sm font-semibold text-zinc-900 leading-snug">{p.name}</h3>
+                    {p.sku && <span className="text-[11px] text-zinc-400">SKU: {p.sku}</span>}
+                  </div>
+                  <Button variant="ghost" size="sm" onClick={() => openEdit(p)} className="h-8 w-8 p-0">
+                    <Pencil className="h-3.5 w-3.5" />
+                  </Button>
+                </div>
+
+                {/* Stock, PLU, Barcode */}
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <Badge variant={p.stock > 0 ? 'success' : 'secondary'}>
+                    Qoldiq: {p.stock} {p.unit}
+                  </Badge>
+                  {p.plu && (
+                    <Badge variant="outline">
+                      <Hash className="h-3 w-3" /> PLU: {p.plu}
+                    </Badge>
+                  )}
+                  {p.barcode && (
+                    <Badge variant="outline">
+                      <Barcode className="h-3 w-3" /> {p.barcode}
+                    </Badge>
+                  )}
+                </div>
+
+                {p.breakdown && p.breakdown.includes(',') && (
+                  <p className="text-xs text-zinc-500">{p.breakdown}</p>
+                )}
+
+                {/* Prices */}
+                <div className="grid grid-cols-2 gap-2 pt-2 border-t border-zinc-100 text-xs">
+                  <div>
+                    <span className="text-zinc-400 block">Kelish narxi</span>
+                    <span className="font-semibold text-zinc-900">
+                      {p.cost > 0 ? `${fmt(p.cost)} so'm` : '—'}
+                    </span>
+                  </div>
+                  <div>
+                    <span className="text-zinc-400 block">Sotish narxi</span>
+                    <span className="font-semibold text-zinc-900">
+                      {p.sell > 0 ? `${fmt(p.sell)} so'm` : '—'}
+                      {markup > 0 && <span className="text-emerald-600 font-medium"> (+{markup}%)</span>}
+                    </span>
+                  </div>
+                </div>
+
+                {/* Category & Supplier */}
+                <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-zinc-100 text-xs text-zinc-500">
+                  <span className="inline-flex items-center gap-1">
+                    <Folder className="h-3 w-3" />
+                    {p.category_name}
+                  </span>
+                  <span className="inline-flex items-center gap-1">
+                    <Factory className="h-3 w-3" />
+                    {p.supplier_names.length ? p.supplier_names.join(', ') : "Ko'rsatilmagan"}
+                  </span>
+                </div>
+              </CardContent>
+            </Card>
+          );
+        })}
+      </div>
+
+      {/* Edit Dialog */}
       {editing && (
-        <div className="modal-backdrop" onClick={() => setEditing(null)}>
-          <div className="modal-box col" onClick={(e) => e.stopPropagation()}>
-            <div className="row" style={{ justifyContent: 'space-between' }}>
-              <b>✏️ Mahsulotni tahrirlash</b>
-              <button className="btn btn-secondary btn-sm" onClick={() => setEditing(null)}><X size={16} /></button>
+        <div
+          className="fixed inset-0 z-50 bg-black/50 backdrop-blur-xs flex items-end sm:items-center justify-center sm:p-4"
+          onClick={() => setEditing(null)}
+        >
+          <div
+            className="w-full max-w-md bg-white border border-zinc-200 rounded-t-2xl sm:rounded-2xl p-4 flex flex-col gap-3 max-h-[90dvh] overflow-y-auto"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between">
+              <span className="text-sm font-semibold">Mahsulotni tahrirlash</span>
+              <Button variant="ghost" size="sm" onClick={() => setEditing(null)}>
+                <X className="h-4 w-4" />
+              </Button>
             </div>
             <div>
-              <span className="label">Nomi</span>
-              <input value={edName} onChange={(e) => setEdName(e.target.value)} />
+              <label className="text-xs font-medium text-zinc-500 mb-1 block">Nomi</label>
+              <Input value={edName} onChange={(e) => setEdName(e.target.value)} />
             </div>
             <div>
-              <span className="label">PLU kodi</span>
-              <input value={edPlu} onChange={(e) => setEdPlu(e.target.value)} />
+              <label className="text-xs font-medium text-zinc-500 mb-1 block">PLU kodi</label>
+              <Input value={edPlu} onChange={(e) => setEdPlu(e.target.value)} />
             </div>
             <div>
-              <span className="label">Shtrix-kod</span>
-              <div className="row">
-                <input value={edBarcode} onChange={(e) => setEdBarcode(e.target.value)} />
-                <button className="btn btn-secondary" onClick={() => setScanFor('edit')}><Camera size={18} /></button>
+              <label className="text-xs font-medium text-zinc-500 mb-1 block">Shtrix-kod</label>
+              <div className="flex gap-2">
+                <Input value={edBarcode} onChange={(e) => setEdBarcode(e.target.value)} />
+                <Button variant="outline" size="icon" onClick={() => setScanFor('edit')}>
+                  <Camera className="h-4 w-4" />
+                </Button>
               </div>
             </div>
             <div>
-              <span className="label">Kategoriya</span>
-              <select value={edCat} onChange={(e) => setEdCat(e.target.value)}>
+              <label className="text-xs font-medium text-zinc-500 mb-1 block">Kategoriya</label>
+              <Select value={edCat} onChange={(e) => setEdCat(e.target.value)}>
                 <option value="">Kategoriyasiz</option>
                 {meta.categories.map((c) => (
                   <option key={c.id} value={c.id}>{c.name}</option>
                 ))}
-              </select>
+              </Select>
             </div>
-            <div className="row" style={{ justifyContent: 'flex-end', marginTop: 6 }}>
-              <button className="btn btn-secondary" onClick={() => setEditing(null)}>Bekor qilish</button>
-              <button className="btn btn-primary" onClick={saveEdit} disabled={saving}>
-                {saving ? 'Saqlanmoqda...' : '💾 Saqlash'}
-              </button>
+            <div className="flex justify-end gap-2 pt-2">
+              <Button variant="outline" onClick={() => setEditing(null)}>Bekor qilish</Button>
+              <Button onClick={saveEdit} disabled={saving}>{saving ? 'Saqlanmoqda...' : 'Saqlash'}</Button>
             </div>
           </div>
         </div>
