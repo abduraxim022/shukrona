@@ -21,6 +21,7 @@ export default function App() {
   const [pullDist, setPullDist] = useState(0);
   const [refreshing, setRefreshing] = useState(false);
   const touchStartY = useRef<number | null>(null);
+  const mainRef = useRef<HTMLElement>(null);
 
   async function checkAuth() {
     try {
@@ -114,7 +115,8 @@ export default function App() {
   ];
 
   function onTouchStart(e: React.TouchEvent) {
-    if (window.scrollY > 0 || tab === 'chat') {
+    const topScroll = mainRef.current?.scrollTop ?? 0;
+    if (topScroll > 0 || tab === 'chat') {
       touchStartY.current = null;
       return;
     }
@@ -122,7 +124,8 @@ export default function App() {
   }
 
   function onTouchMove(e: React.TouchEvent) {
-    if (touchStartY.current === null || window.scrollY > 0) return;
+    const topScroll = mainRef.current?.scrollTop ?? 0;
+    if (touchStartY.current === null || topScroll > 0) return;
     const dy = (e.touches[0]?.clientY ?? 0) - touchStartY.current;
     if (dy > 10) setPullDist(Math.min(90, dy * 0.55));
     else setPullDist(0);
@@ -138,12 +141,7 @@ export default function App() {
   }
 
   return (
-    <div
-      className="min-h-dvh flex flex-col pb-[calc(64px+env(safe-area-inset-bottom))]"
-      onTouchStart={onTouchStart}
-      onTouchMove={onTouchMove}
-      onTouchEnd={onTouchEnd}
-    >
+    <div className="h-dvh flex flex-col overflow-hidden bg-[#fafafa]">
       {(pullDist > 12 || refreshing) && (
         <div
           className="fixed top-14 inset-x-0 z-50 flex justify-center pointer-events-none"
@@ -156,7 +154,7 @@ export default function App() {
         </div>
       )}
 
-      <header className="sticky top-0 z-30 border-b border-zinc-200 bg-white/90 backdrop-blur-md">
+      <header className="shrink-0 z-30 border-b border-zinc-200 bg-white/95 backdrop-blur-md">
         <div className="max-w-5xl mx-auto px-3 sm:px-4 h-14 flex items-center justify-between gap-3">
           <div className="flex items-center gap-2.5 min-w-0">
             <div className="h-8 w-8 rounded-lg bg-zinc-900 text-white grid place-items-center shrink-0">
@@ -180,7 +178,15 @@ export default function App() {
         </div>
       </header>
 
-      <main className="max-w-5xl w-full mx-auto px-3 sm:px-4 py-3 sm:py-4 flex-1">
+      <main
+        ref={mainRef}
+        onTouchStart={onTouchStart}
+        onTouchMove={onTouchMove}
+        onTouchEnd={onTouchEnd}
+        className={`max-w-5xl w-full mx-auto px-3 sm:px-4 py-3 sm:py-4 flex-1 min-h-0 flex flex-col ${
+          tab === 'chat' ? 'overflow-hidden' : 'overflow-y-auto'
+        }`}
+      >
         {!meta ? (
           <Card>
             <CardContent className="p-6 text-sm text-zinc-500">
@@ -197,8 +203,8 @@ export default function App() {
         )}
       </main>
 
-      <nav className="fixed bottom-0 inset-x-0 z-40 border-t border-zinc-200 bg-white/95 backdrop-blur-md pb-[env(safe-area-inset-bottom)]">
-        <div className="max-w-5xl mx-auto grid grid-cols-4 h-15">
+      <nav className="shrink-0 z-40 border-t border-zinc-200 bg-white pb-[env(safe-area-inset-bottom)]">
+        <div className="max-w-5xl mx-auto grid grid-cols-4 h-14">
           {navItems.map((item) => {
             const Icon = item.icon;
             const active = tab === item.id;

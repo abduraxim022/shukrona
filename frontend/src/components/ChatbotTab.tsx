@@ -68,8 +68,8 @@ export default function ChatbotTab() {
   }
 
   return (
-    <div className="flex flex-col gap-2.5 h-[calc(100dvh-136px)] min-h-[380px]">
-      <div className="flex-1 overflow-y-auto rounded-xl border border-zinc-200 bg-zinc-50 p-3 flex flex-col gap-2.5">
+    <div className="flex-1 min-h-0 flex flex-col gap-2.5">
+      <div className="flex-1 min-h-0 overflow-y-auto rounded-xl border border-zinc-200 bg-zinc-50 p-3 flex flex-col gap-2.5">
         {messages.map((m, idx) => (
           <div
             key={idx}
