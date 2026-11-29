@@ -481,9 +481,8 @@ app.post('/api/chat', requireAuth, async (req, res) => {
       const items = await bito.searchProducts(q, 10);
       const enriched = await Promise.all(items.slice(0, 3).map((it) => enrichProduct(it, whNames, catMap, supMap, true)));
       if (!enriched.length) return res.json({ reply: `"${q}" bo'yicha omborda mahsulot topilmadi.` });
-      const lines = enriched.map((p, i) => `${i + 1}. ${p.name} — ${p.stock} ${p.unit} (Kelish: ${p.cost.toLocaleString()} | Sotish: ${p.sell.toLocaleString()})`);
       return res.json({
-        reply: `"${q}" bo'yicha ombor qoldig'i:\n${lines.join('\n')}`,
+        reply: `"${q}" bo'yicha natijalar:`,
         products: enriched,
         last_product: enriched[0],
       });
