@@ -588,6 +588,28 @@ app.post('/api/chat', requireAuth, async (req, res) => {
       return res.json({ reply: 'Tasdiqlang:', confirm: { id: cid, title: "Taminotchini o'zgartirish", details: `${sup.name} → ${newName}` } });
     }
 
+    if (action === 'update_price') {
+      const pq = (intent.product_query || '').trim();
+      const found = pq ? await bito.findByName(pq) : (req.body?.last_product ? await bito.findByName(req.body.last_product.name) : null);
+      if (!found) return res.json({ reply: `😕 «${pq}» topilmadi.` });
+      const nc = intent.purchase_price !== null && intent.purchase_price !== undefined ? Number(intent.purchase_price) : null;
+      const ns = intent.selling_price !== null && intent.selling_price !== undefined ? Number(intent.selling_price) : null;
+      if (nc === null && ns === null) return res.json({ reply: '❌ Yangi kelish yoki sotish narxini yozing.' });
+      pendingChat.set(cid, { action: 'update_price', id: found._id || found.id, name: found.name, newCost: nc, newSell: ns });
+      const parts = [];
+      if (nc !== null) parts.push(`💰 Kelish: ${nc.toLocaleString()} so'm`);
+      if (ns !== null) parts.push(`🏷 Sotish: ${ns.toLocaleString()} so'm`);
+      return res.json({ reply: 'Tasdiqlang:', confirm: { id: cid, title: "Narxni o'zgartirish", details: `📦 ${found.name}\n${parts.join('\n')}` } });
+    }
+
+    if (action === 'delete_product') {
+      const pq = (intent.product_query || '').trim();
+      const found = pq ? await bito.findByName(pq) : (req.body?.last_product ? await bito.findByName(req.body.last_product.name) : null);
+      if (!found) return res.json({ reply: `😕 «${pq}» topilmadi.` });
+      pendingChat.set(cid, { action: 'delete_product', id: found._id || found.id, name: found.name });
+      return res.json({ reply: 'Tasdiqlang:', confirm: { id: cid, title: "Mahsulotni o'chirish", details: `🗑 ${found.name}\nDiqqat: Bito.uz dan o'chiriladi!` } });
+    }
+
     if (action === 'capitalize_products') {
       bito.invalidateProductsCache();
       let prods = [];
@@ -664,6 +686,14 @@ app.post('/api/chat/confirm', requireAuth, async (req, res) => {
     if (p.action === 'rename_supplier') {
       await bito.updateSupplierName(p.id, p.newName);
       return res.json({ ok: true, reply: `✅ Taminotchi nomi o'zgartirildi: ${p.newName}` });
+    }
+    if (p.action === 'update_price') {
+      await bito.updateProduct(p.id, { newCost: p.newCost, newSell: p.newSell });
+      return res.json({ ok: true, reply: `✅ ${p.name} narxi yangilandi!` });
+    }
+    if (p.action === 'delete_product') {
+      await bito.deleteProduct(p.id);
+      return res.json({ ok: true, reply: `🗑 ${p.name} o'chirildi!` });
     }
     if (p.action === 'capitalize_products') {
       for (let i = 0; i < p.targets.length; i += 5) {

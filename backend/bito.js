@@ -143,6 +143,21 @@ export async function bitoPut(path, body) {
   return data;
 }
 
+export async function bitoDelete(path) {
+  const res = await fetch(`${BITO_BASE}${path}`, { method: 'DELETE', headers: headers() });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    throw new Error(`Bito ${res.status}: ${data.message || ''} (${data.data || ''})`);
+  }
+  return data;
+}
+
+export async function deleteProduct(productId) {
+  const res = await bitoDelete(`/product/delete/${productId}`);
+  invalidateProductsCache();
+  return res;
+}
+
 // ── Caches ──
 let categoriesCache = [];
 let warehousesCache = {};
@@ -477,19 +492,33 @@ export async function createProduct({ name, barcode = '', unitId, purchasePrice 
   }
 }
 
-export async function updateProduct(productId, { newName = null, newPlu = null, newBarcode = null, newCategoryId = null } = {}) {
+export async function updateProduct(productId, { newName = null, newPlu = null, newBarcode = null, newCategoryId = null, newCost = null, newSell = null } = {}) {
   const cur = (await bitoGet(`/product/get-by-id/${productId}`)).data;
   if (!cur) throw new Error('Mahsulot Bito.uz da topilmadi');
 
-  const orgs = (cur.organizations || []).map((o) => ({
-    organization_id: o.organization_id,
-    is_available: Boolean(o.is_available ?? true),
-    is_available_for_sale: Boolean(o.is_available_for_sale ?? true),
-    max_stock: o.max_stock || 0,
-    yellow_line: o.yellow_line || 0,
-    red_line: o.red_line || 0,
-    standard: o.standard || 0,
-  }));
+  const pids = (newCost !== null || newSell !== null) ? await getPriceIds() : {};
+  const curPrices = (newCost !== null || newSell !== null) ? await getProductPrices(productId) : { cost: 0, sell: 0 };
+
+  const orgs = (cur.organizations || []).map((o) => {
+    const entry = {
+      organization_id: o.organization_id,
+      is_available: Boolean(o.is_available ?? true),
+      is_available_for_sale: Boolean(o.is_available_for_sale ?? true),
+      max_stock: o.max_stock || 0,
+      yellow_line: o.yellow_line || 0,
+      red_line: o.red_line || 0,
+      standard: o.standard || 0,
+    };
+    if ((newCost !== null || newSell !== null) && o.organization_id === ORG_ID) {
+      const pricesArr = [];
+      const cAmt = newCost !== null ? Number(newCost) : curPrices.cost;
+      const sAmt = newSell !== null ? Number(newSell) : curPrices.sell;
+      if (pids.tannarx && cAmt > 0) pricesArr.push({ price_id: pids.tannarx, amount: cAmt });
+      if (pids.sotuv && sAmt > 0) pricesArr.push({ price_id: pids.sotuv, amount: sAmt });
+      if (pricesArr.length) entry.prices = pricesArr;
+    }
+    return entry;
+  });
 
   const barcodeVal = newBarcode !== null ? newBarcode : (cur.barcode || '');
   const barcodesVal = newBarcode !== null ? (newBarcode ? [{ barcode: newBarcode, is_active: true }] : []) : (cur.barcodes || []);
