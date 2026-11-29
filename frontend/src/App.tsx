@@ -168,8 +168,16 @@ export default function App() {
             </div>
           </div>
           <div className="flex items-center gap-1">
-            <Button variant="ghost" size="sm" onClick={() => window.location.reload()} title="Yangilash">
-              <RefreshCw className="h-4 w-4" />
+            <Button
+              variant="ghost"
+              size="sm"
+              onClick={() => {
+                setRefreshing(true);
+                window.location.reload();
+              }}
+              title="Yangilash"
+            >
+              <RefreshCw className={`h-4 w-4 ${refreshing ? 'animate-spin' : ''}`} />
             </Button>
             <Button variant="ghost" size="sm" onClick={handleLogout} title="Chiqish">
               <LogOut className="h-4 w-4" />
@@ -198,7 +206,7 @@ export default function App() {
             {tab === 'warehouse' && <WarehouseTab meta={meta} onRefreshMeta={loadMeta} />}
             {tab === 'invoice' && <InvoiceTab meta={meta} />}
             {tab === 'add' && <AddProductTab meta={meta} />}
-            {tab === 'chat' && <ChatbotTab />}
+            {tab === 'chat' && <ChatbotTab meta={meta} />}
           </>
         )}
       </main>

@@ -525,18 +525,64 @@ app.post('/api/chat', requireAuth, async (req, res) => {
       const found = pq ? await bito.findByName(pq) : (req.body?.last_product ? await bito.findByName(req.body.last_product.name) : null);
       if (!found) return res.json({ reply: `"${pq}" topilmadi.` });
       const pid = found._id || found.id;
-      let { cost, sell } = await bito.getProductPrices(pid);
-      if (intent.purchase_price) cost = Number(intent.purchase_price);
-      if (intent.selling_price) sell = Number(intent.selling_price);
-      let supId = '', supName = 'Taminotchisiz';
-      if (intent.supplier_query) {
+      const det = await bito.getProductPricesAndSupplier(pid, true);
+      const hasCost = intent.purchase_price !== null && intent.purchase_price !== undefined;
+      const hasSell = intent.selling_price !== null && intent.selling_price !== undefined;
+      const cost = hasCost ? Number(intent.purchase_price) : det.cost;
+      const sell = hasSell ? Number(intent.selling_price) : det.sell;
+
+      let supId = '', supName = 'Taminotchisiz', hasSupplier = false;
+      if ((intent.supplier_query || '').trim()) {
         const ms = bito.matchSupplierByQuery(intent.supplier_query, await bito.getSuppliers());
-        if (ms) { supId = ms._id || ms.id; supName = ms.name; }
+        if (ms) {
+          supId = ms._id || ms.id;
+          supName = ms.name;
+          hasSupplier = true;
+        }
       }
-      pendingChat.set(cid, { action: 'add_stock', productId: pid, name: found.name, qty, cost, sell, supId });
+
+      let catId = found.category_id || found.category?._id || '', catName = found.category?.name || '', hasCategory = false;
+      if ((intent.category_query || '').trim()) {
+        const mc = bito.matchCategory(intent.category_query, await bito.getCategories());
+        if (mc) {
+          catId = mc._id || mc.id;
+          catName = mc.name;
+          hasCategory = true;
+        }
+      }
+
+      if (hasCost && hasSell && hasSupplier && hasCategory) {
+        pendingChat.set(cid, { action: 'add_stock', productId: pid, name: found.name, qty, cost, sell, supId, catId });
+        return res.json({
+          reply: 'Tasdiqlang:',
+          confirm: {
+            id: cid,
+            title: "Omborga qo'shish",
+            details: `${found.name}\nMiqdor: +${qty} ${bito.extractUnitName(found)}\nKelish: ${cost.toLocaleString()} so'm | Sotish: ${sell.toLocaleString()} so'm\nTaminotchi: ${supName}\nKategoriya: ${catName || 'Kategoriyasiz'}`,
+          },
+        });
+      }
+
       return res.json({
-        reply: 'Tasdiqlang:',
-        confirm: { id: cid, title: "Omborga qo'shish", details: `${found.name}\nMiqdor: +${qty} ${bito.extractUnitName(found)}\nKelish: ${cost.toLocaleString()} so'm\nTaminotchi: ${supName}` },
+        reply: `${found.name} (+${qty} ${bito.extractUnitName(found)}) uchun qolgan ma'lumotlarni kiriting yoki o'tkazib yuboring:`,
+        add_draft: {
+          product_id: pid,
+          name: found.name,
+          unit: bito.extractUnitName(found),
+          qty,
+          cost,
+          sell,
+          sup_id: supId || 'none',
+          sup_name: supName,
+          cat_id: catId,
+          cat_name: catName || catMap[catId] || 'Kategoriyasiz',
+          missing: {
+            cost: !hasCost,
+            sell: !hasSell,
+            supplier: !hasSupplier,
+            category: !hasCategory,
+          },
+        },
       });
     }
 
@@ -650,12 +696,34 @@ app.post('/api/chat', requireAuth, async (req, res) => {
 
 app.post('/api/chat/confirm', requireAuth, async (req, res) => {
   try {
+    if (req.body?.direct_add) {
+      const d = req.body.direct_add;
+      if (d.cat_id) {
+        await bito.updateProduct(d.product_id, { newCategoryId: d.cat_id }).catch(() => {});
+      }
+      await bito.createPurchase({
+        items: [{
+          product_id: d.product_id,
+          amount: Number(d.qty || 1),
+          cost: Number(d.cost || 0),
+          selling_price: Number(d.sell || 0),
+        }],
+        supplierId: !d.sup_id || d.sup_id === 'none' ? '' : d.sup_id,
+        note: '0709 mbt',
+      });
+      bito.invalidateProductsCache();
+      return res.json({ ok: true, reply: `${d.name} ga +${d.qty} qo'shildi.` });
+    }
+
     const p = pendingChat.get(req.body?.confirm_id);
     pendingChat.delete(req.body?.confirm_id);
     if (!p) return res.json({ ok: false, reply: '❌ Tasdiqlash muddati tugagan.' });
     if (!req.body?.approve) return res.json({ ok: true, reply: '❌ Bekor qilindi.' });
 
     if (p.action === 'add_stock') {
+      if (p.catId) {
+        await bito.updateProduct(p.productId, { newCategoryId: p.catId }).catch(() => {});
+      }
       await bito.createPurchase({
         items: [{ product_id: p.productId, amount: p.qty, cost: p.cost, selling_price: p.sell }],
         supplierId: p.supId,

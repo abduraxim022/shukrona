@@ -59,11 +59,32 @@ export interface ChatConfirm {
   resolved?: string;
 }
 
+export interface ChatAddDraft {
+  product_id: string;
+  name: string;
+  unit: string;
+  qty: number;
+  cost: number;
+  sell: number;
+  sup_id: string;
+  sup_name: string;
+  cat_id: string;
+  cat_name: string;
+  missing: {
+    cost: boolean;
+    sell: boolean;
+    supplier: boolean;
+    category: boolean;
+  };
+  resolved?: string;
+}
+
 export interface ChatMessage {
   role: 'user' | 'bot';
   text: string;
   products?: Product[];
   confirm?: ChatConfirm;
+  add_draft?: ChatAddDraft;
 }
 
 const TOKEN_KEY = 'shukrona_token';

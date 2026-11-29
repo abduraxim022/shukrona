@@ -117,7 +117,7 @@ FAQAT quyidagi JSONlardan birini qaytaring:
 1) PLU so'rash/oraliq: {"action": "check_plu", "query": "...", "min_plu": null, "max_plu": null}
 2) Eng oxirgi PLU lar: {"action": "latest_plu", "count": 20}
 3) Qoldiq/narx so'rash: {"action": "check_stock", "query": "..."}
-4) Omborga qo'shish: {"action": "add_stock", "product_query": "...", "supplier_query": "", "quantity": 10, "purchase_price": null, "selling_price": null}
+4) Omborga qo'shish ("non 1 ta qosh", "nonga 1 ta qosh taminotchi novvoy", "retro chupa chups 15 dona keldi 2200 dan sotish 3000 ichimliklar"): {"action": "add_stock", "product_query": "...", "supplier_query": "", "category_query": "", "quantity": 10, "purchase_price": null, "selling_price": null}
 5) Mahsulot nomini o'zgartirish: {"action": "rename_product", "product_query": "...", "new_name": "..."}
 6) PLU o'zgartirish: {"action": "update_plu", "product_query": "...", "new_plu": "..."}
 7) Bo'sh PLU topib biriktirish: {"action": "assign_free_plu", "product_query": "...", "min_plu": 300, "max_plu": 400}
