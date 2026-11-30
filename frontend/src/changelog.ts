@@ -8,6 +8,15 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    id: '2026-12-01-0320',
+    version: 'v1.8',
+    commit: 'latest',
+    datetime: '2026-12-01 03:20',
+    items: [
+      'Tepaga scroll qilganda tasodifiy sahifa yangilanib ketishi tuzatildi: pull-to-refresh faqat sahifa tepasida to\'xtab turganda va yetarlicha tortilganda ("Qo\'yib yuboring — yangilanadi") ishlaydi',
+    ],
+  },
+  {
     id: '2026-12-01-0310',
     version: 'v1.7',
     commit: 'latest',

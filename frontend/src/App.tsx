@@ -38,7 +38,12 @@ export default function App() {
     }
   });
   const unreadCount = CHANGELOG.filter((c) => !readMap[c.id]).length;
+  const PTR_DEADZONE = 24;
+  const PTR_TRIGGER = 85;
   const touchStartY = useRef<number | null>(null);
+  const touchStartX = useRef<number | null>(null);
+  const pullDistRef = useRef(0);
+  const lastScrolledAtRef = useRef(0);
   const mainRef = useRef<HTMLElement>(null);
 
   function markAllRead() {
@@ -161,42 +166,119 @@ export default function App() {
     { id: 'chat', label: 'AI Chat', icon: Bot },
   ];
 
+  function cancelPull() {
+    touchStartY.current = null;
+    touchStartX.current = null;
+    pullDistRef.current = 0;
+    setPullDist(0);
+  }
+
+  function canPullFromTarget(target: EventTarget | null) {
+    if (showUpdates || refreshing || tab === 'chat') return false;
+    const main = mainRef.current;
+    if (!main) return false;
+    // Strictly require resting at top (reject scrolled state or negative iOS bounce)
+    if (main.scrollTop < 0 || main.scrollTop > 1) return false;
+    if ((window.scrollY || document.documentElement.scrollTop || 0) > 1) return false;
+    // Ignore touch immediately following scroll-to-top momentum
+    if (Date.now() - lastScrolledAtRef.current < 650) return false;
+
+    let el = target as HTMLElement | null;
+    while (el && el !== main) {
+      const tag = el.tagName;
+      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return false;
+      if ((el.classList.contains('fixed') && el.classList.contains('inset-0')) || el.getAttribute('role') === 'dialog') {
+        return false;
+      }
+      const st = window.getComputedStyle(el);
+      if ((st.overflowY === 'auto' || st.overflowY === 'scroll') && el.scrollHeight > el.clientHeight + 2) {
+        return false;
+      }
+      el = el.parentElement;
+    }
+    return true;
+  }
+
+  function onMainScroll() {
+    const top = mainRef.current?.scrollTop ?? 0;
+    if (top > 2 || (top < 0 && touchStartY.current === null)) {
+      lastScrolledAtRef.current = Date.now();
+    }
+    if (top > 2 && touchStartY.current !== null) {
+      cancelPull();
+    }
+  }
+
   function onTouchStart(e: React.TouchEvent) {
-    const topScroll = mainRef.current?.scrollTop ?? 0;
-    if (topScroll > 0 || tab === 'chat') {
-      touchStartY.current = null;
+    if (e.touches.length !== 1 || !canPullFromTarget(e.target)) {
+      cancelPull();
       return;
     }
-    touchStartY.current = e.touches[0]?.clientY ?? null;
+    touchStartY.current = e.touches[0].clientY;
+    touchStartX.current = e.touches[0].clientX;
+    pullDistRef.current = 0;
   }
 
   function onTouchMove(e: React.TouchEvent) {
-    const topScroll = mainRef.current?.scrollTop ?? 0;
-    if (touchStartY.current === null || topScroll > 0) return;
-    const dy = (e.touches[0]?.clientY ?? 0) - touchStartY.current;
-    if (dy > 10) setPullDist(Math.min(90, dy * 0.55));
-    else setPullDist(0);
+    if (touchStartY.current === null || touchStartX.current === null || e.touches.length !== 1) {
+      if (pullDistRef.current > 0) cancelPull();
+      return;
+    }
+    const main = mainRef.current;
+    const topScroll = main?.scrollTop ?? 0;
+    if (!main || topScroll > 2 || (window.scrollY || document.documentElement.scrollTop || 0) > 2) {
+      cancelPull();
+      return;
+    }
+    const dy = e.touches[0].clientY - touchStartY.current;
+    const dx = e.touches[0].clientX - touchStartX.current;
+    if (Math.abs(dx) > 18 && Math.abs(dx) > Math.abs(dy) * 0.9) {
+      cancelPull();
+      return;
+    }
+    if (dy <= PTR_DEADZONE) {
+      if (pullDistRef.current !== 0) {
+        pullDistRef.current = 0;
+        setPullDist(0);
+      }
+      return;
+    }
+    const dist = Math.min(125, (dy - PTR_DEADZONE) * 0.5);
+    pullDistRef.current = dist;
+    setPullDist(dist);
   }
 
   function onTouchEnd() {
-    if (pullDist >= 64 && !refreshing) {
+    const ready = pullDistRef.current >= PTR_TRIGGER;
+    cancelPull();
+    if (ready && !refreshing) {
       setRefreshing(true);
       window.location.reload();
     }
-    touchStartY.current = null;
-    setPullDist(0);
   }
 
   return (
     <div className="h-dvh flex flex-col overflow-hidden bg-[#fafafa] dark:bg-zinc-950">
-      {(pullDist > 12 || refreshing) && (
+      {(pullDist > 8 || refreshing) && (
         <div
           className="fixed top-14 inset-x-0 z-50 flex justify-center pointer-events-none"
-          style={{ transform: `translateY(${Math.max(0, pullDist - 24)}px)` }}
+          style={{ transform: `translateY(${Math.min(72, pullDist * 0.65)}px)` }}
         >
-          <div className="rounded-full border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-900 px-3 py-1.5 text-xs font-medium text-zinc-700 dark:text-zinc-200 shadow-sm flex items-center gap-1.5">
-            <RefreshCw className={`h-3.5 w-3.5 ${refreshing || pullDist >= 64 ? 'animate-spin' : ''}`} />
-            <span>{refreshing || pullDist >= 64 ? 'Yangilanmoqda...' : 'Yangilash uchun torting'}</span>
+          <div
+            className={`rounded-full border px-3 py-1.5 text-xs font-medium shadow-sm flex items-center gap-1.5 transition-colors ${
+              refreshing || pullDist >= PTR_TRIGGER
+                ? 'border-emerald-300 bg-emerald-50 text-emerald-700 dark:border-emerald-800 dark:bg-emerald-950/90 dark:text-emerald-300'
+                : 'border-zinc-200 bg-white text-zinc-700 dark:border-zinc-800 dark:bg-zinc-900 dark:text-zinc-200'
+            }`}
+          >
+            <RefreshCw className={`h-3.5 w-3.5 ${refreshing ? 'animate-spin' : ''}`} />
+            <span>
+              {refreshing
+                ? 'Yangilanmoqda...'
+                : pullDist >= PTR_TRIGGER
+                ? "Qo'yib yuboring — yangilanadi"
+                : 'Yangilash uchun torting'}
+            </span>
           </div>
         </div>
       )}
@@ -255,10 +337,12 @@ export default function App() {
 
       <main
         ref={mainRef}
+        onScroll={onMainScroll}
         onTouchStart={onTouchStart}
         onTouchMove={onTouchMove}
         onTouchEnd={onTouchEnd}
-        className={`max-w-5xl w-full mx-auto px-3 sm:px-4 py-3 sm:py-4 flex-1 min-h-0 flex flex-col ${
+        onTouchCancel={cancelPull}
+        className={`max-w-5xl w-full mx-auto px-3 sm:px-4 py-3 sm:py-4 flex-1 min-h-0 flex flex-col overscroll-y-contain ${
           tab === 'chat' ? 'overflow-hidden' : 'overflow-y-auto'
         }`}
       >
