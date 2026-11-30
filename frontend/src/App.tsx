@@ -22,7 +22,7 @@ export default function App() {
   const [pullDist, setPullDist] = useState(0);
   const [refreshing, setRefreshing] = useState(false);
   const [showUpdates, setShowUpdates] = useState(false);
-  const [notifTab, setNotifTab] = useState<'all' | 'unread' | 'read'>('all');
+  const [notifTab, setNotifTab] = useState<'unread' | 'read' | 'all'>('unread');
   const [readMap, setReadMap] = useState<Record<string, string>>(() => {
     try {
       return JSON.parse(localStorage.getItem('shukrona_read_notifs') || '{}');
@@ -295,14 +295,6 @@ export default function App() {
 
             <div className="flex items-center gap-1.5">
               <Button
-                variant={notifTab === 'all' ? 'default' : 'outline'}
-                size="sm"
-                className="rounded-full"
-                onClick={() => setNotifTab('all')}
-              >
-                Barchasi ({CHANGELOG.length})
-              </Button>
-              <Button
                 variant={notifTab === 'unread' ? 'default' : 'outline'}
                 size="sm"
                 className="rounded-full"
@@ -318,45 +310,63 @@ export default function App() {
               >
                 O'qilganlar ({CHANGELOG.length - unreadCount})
               </Button>
+              <Button
+                variant={notifTab === 'all' ? 'default' : 'outline'}
+                size="sm"
+                className="rounded-full"
+                onClick={() => setNotifTab('all')}
+              >
+                Barchasi ({CHANGELOG.length})
+              </Button>
             </div>
 
             <div className="flex flex-col gap-3">
-              {CHANGELOG.filter((c) => {
-                if (notifTab === 'unread') return !readMap[c.id];
-                if (notifTab === 'read') return Boolean(readMap[c.id]);
-                return true;
-              }).map((ch) => {
-                const readAt = readMap[ch.id];
-                return (
-                  <div
-                    key={ch.id}
-                    className={`rounded-xl border p-3 flex flex-col gap-2 ${
-                      readAt ? 'border-zinc-200 bg-zinc-50' : 'border-emerald-200 bg-emerald-50/40'
-                    }`}
-                  >
-                    <div className="flex items-center justify-between gap-2 text-xs">
-                      <span className="font-semibold text-zinc-900">
-                        {ch.version} ({ch.commit})
-                      </span>
-                      <div className="flex items-center gap-2">
-                        <span className="text-zinc-500">{ch.datetime}</span>
-                        {readAt ? (
-                          <span className="inline-flex items-center gap-0.5 text-[11px] font-medium text-emerald-700">
-                            <Check className="h-3 w-3" /> O'qilgan ({readAt})
-                          </span>
-                        ) : (
-                          <span className="text-[11px] font-semibold text-amber-700">Yangi</span>
-                        )}
-                      </div>
+              {(() => {
+                const list = CHANGELOG.filter((c) => {
+                  if (notifTab === 'unread') return !readMap[c.id];
+                  if (notifTab === 'read') return Boolean(readMap[c.id]);
+                  return true;
+                });
+                if (!list.length) {
+                  return (
+                    <div className="rounded-xl border border-zinc-200 bg-zinc-50 p-4 text-center text-xs text-zinc-500">
+                      {notifTab === 'unread' ? "Yangi bildirishnomalar yo'q." : "O'qilgan bildirishnomalar yo'q."}
                     </div>
-                    <ul className="flex flex-col gap-1.5 text-xs text-zinc-700 list-disc pl-4">
-                      {ch.items.map((it, idx) => (
-                        <li key={idx}>{it}</li>
-                      ))}
-                    </ul>
-                  </div>
-                );
-              })}
+                  );
+                }
+                return list.map((ch) => {
+                  const readAt = readMap[ch.id];
+                  return (
+                    <div
+                      key={ch.id}
+                      className={`rounded-xl border p-3 flex flex-col gap-2 ${
+                        readAt ? 'border-zinc-200 bg-zinc-50' : 'border-emerald-200 bg-emerald-50/40'
+                      }`}
+                    >
+                      <div className="flex items-center justify-between gap-2 text-xs">
+                        <span className="font-semibold text-zinc-900">
+                          {ch.version} ({ch.commit})
+                        </span>
+                        <div className="flex items-center gap-2">
+                          <span className="text-zinc-500">{ch.datetime}</span>
+                          {readAt ? (
+                            <span className="inline-flex items-center gap-0.5 text-[11px] font-medium text-emerald-700">
+                              <Check className="h-3 w-3" /> O'qilgan ({readAt})
+                            </span>
+                          ) : (
+                            <span className="text-[11px] font-semibold text-amber-700">Yangi</span>
+                          )}
+                        </div>
+                      </div>
+                      <ul className="flex flex-col gap-1.5 text-xs text-zinc-700 list-disc pl-4">
+                        {ch.items.map((it, idx) => (
+                          <li key={idx}>{it}</li>
+                        ))}
+                      </ul>
+                    </div>
+                  );
+                });
+              })()}
             </div>
           </div>
         </div>
