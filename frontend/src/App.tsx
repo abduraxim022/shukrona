@@ -22,6 +22,7 @@ export default function App() {
   const [pullDist, setPullDist] = useState(0);
   const [refreshing, setRefreshing] = useState(false);
   const [showUpdates, setShowUpdates] = useState(false);
+  const [notifTab, setNotifTab] = useState<'all' | 'unread' | 'read'>('all');
   const [readMap, setReadMap] = useState<Record<string, string>>(() => {
     try {
       return JSON.parse(localStorage.getItem('shukrona_read_notifs') || '{}');
@@ -291,8 +292,40 @@ export default function App() {
                 </Button>
               </div>
             </div>
+
+            <div className="flex items-center gap-1.5">
+              <Button
+                variant={notifTab === 'all' ? 'default' : 'outline'}
+                size="sm"
+                className="rounded-full"
+                onClick={() => setNotifTab('all')}
+              >
+                Barchasi ({CHANGELOG.length})
+              </Button>
+              <Button
+                variant={notifTab === 'unread' ? 'default' : 'outline'}
+                size="sm"
+                className="rounded-full"
+                onClick={() => setNotifTab('unread')}
+              >
+                Yangi ({unreadCount})
+              </Button>
+              <Button
+                variant={notifTab === 'read' ? 'default' : 'outline'}
+                size="sm"
+                className="rounded-full"
+                onClick={() => setNotifTab('read')}
+              >
+                O'qilganlar ({CHANGELOG.length - unreadCount})
+              </Button>
+            </div>
+
             <div className="flex flex-col gap-3">
-              {CHANGELOG.map((ch) => {
+              {CHANGELOG.filter((c) => {
+                if (notifTab === 'unread') return !readMap[c.id];
+                if (notifTab === 'read') return Boolean(readMap[c.id]);
+                return true;
+              }).map((ch) => {
                 const readAt = readMap[ch.id];
                 return (
                   <div
@@ -301,8 +334,10 @@ export default function App() {
                       readAt ? 'border-zinc-200 bg-zinc-50' : 'border-emerald-200 bg-emerald-50/40'
                     }`}
                   >
-                    <div className="flex items-center justify-between text-xs">
-                      <span className="font-semibold text-zinc-900">{ch.version}</span>
+                    <div className="flex items-center justify-between gap-2 text-xs">
+                      <span className="font-semibold text-zinc-900">
+                        {ch.version} ({ch.commit})
+                      </span>
                       <div className="flex items-center gap-2">
                         <span className="text-zinc-500">{ch.datetime}</span>
                         {readAt ? (

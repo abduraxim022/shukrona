@@ -1,25 +1,37 @@
 export interface ChangelogEntry {
   id: string;
   version: string;
+  commit: string;
   datetime: string;
   items: string[];
 }
 
-export const LATEST_VERSION = '2026-11-30-0743';
-
 export const CHANGELOG: ChangelogEntry[] = [
+  {
+    id: '2026-11-30-0746',
+    version: 'v1.5',
+    commit: '4d393c4',
+    datetime: '2026-11-30 07:46',
+    items: [
+      'Kategoriya va taminotchi filtrlarida 200 tagacha mahsulot PLU si bilan chiqadigan qilindi',
+      'Kategoriyalar bo\'limiga "Faqat PLU" tugmasi qo\'shildi',
+      'Bildirishnomalarda commit kodi, aniq vaqt va "O\'qilganlar" bo\'limi qo\'shildi',
+    ],
+  },
   {
     id: '2026-11-30-0743',
     version: 'v1.4',
+    commit: '4d48942',
     datetime: '2026-11-30 07:43',
     items: [
-      'Bildirishnomalarga aniq sana/vaqt va "O\'qilgan deb belgilash" holati qo\'shildi',
-      'Qo\'shish sahifasida Saqlash dan keyin kursor avtomatik yangi mahsulot nomiga o\'tadi va oxirgi qo\'shilganlar ro\'yxati ko\'rinib turadi',
+      'Qo\'shish sahifasida Saqlash dan keyin kursor avtomatik yangi mahsulot nomiga o\'tadi',
+      'Oxirgi qo\'shilgan mahsulotlar ro\'yxati Saqlash ostida ko\'rinib turadi',
     ],
   },
   {
     id: '2026-11-29-2328',
     version: 'v1.3',
+    commit: 'f3dbe3f',
     datetime: '2026-11-29 23:28',
     items: [
       'Qo\'shish sahifasidagi Taminotchi ro\'yxati klaviatura ustiga (tepaga) ochiladigan qilindi',
@@ -31,6 +43,7 @@ export const CHANGELOG: ChangelogEntry[] = [
   {
     id: '2026-11-29-2239',
     version: 'v1.2',
+    commit: '8e72668',
     datetime: '2026-11-29 22:39',
     items: [
       'PWA manifest, avtomatik yangilanish (Service Worker) va tepadan pastga tortib yangilash (Pull-to-Refresh)',
