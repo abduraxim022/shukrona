@@ -164,8 +164,10 @@ app.get('/api/products/by-category', requireAuth, async (req, res) => {
   try {
     const cid = String(req.query.category_id || '');
     const { whNames, catMap, supMap } = await getMaps();
-    const items = await bito.getProductsByCategory(cid, 50);
-    const enriched = await Promise.all(items.slice(0, 24).map((it) => enrichProduct(it, whNames, catMap, supMap, true)));
+    const items = await bito.getProductsByCategory(cid, 200);
+    const enriched = await Promise.all(
+      items.map((it, idx) => enrichProduct(it, whNames, catMap, supMap, idx < 25))
+    );
     res.json({ items: enriched });
   } catch (e) {
     res.status(500).json({ detail: e.message });
@@ -176,8 +178,10 @@ app.get('/api/products/by-supplier', requireAuth, async (req, res) => {
   try {
     const sid = String(req.query.supplier_id || '');
     const { whNames, catMap, supMap } = await getMaps();
-    const items = await bito.getProductsBySupplier(sid, 50);
-    const enriched = await Promise.all(items.slice(0, 24).map((it) => enrichProduct(it, whNames, catMap, supMap, true)));
+    const items = await bito.getProductsBySupplier(sid, 200);
+    const enriched = await Promise.all(
+      items.map((it, idx) => enrichProduct(it, whNames, catMap, supMap, idx < 25))
+    );
     res.json({ items: enriched });
   } catch (e) {
     res.status(500).json({ detail: e.message });

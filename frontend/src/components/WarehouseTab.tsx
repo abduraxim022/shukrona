@@ -23,6 +23,7 @@ export default function WarehouseTab({ meta, onRefreshMeta }: Props) {
   const [selectedSup, setSelectedSup] = useState('');
   const [pluMin, setPluMin] = useState('');
   const [pluMax, setPluMax] = useState('');
+  const [onlyPlu, setOnlyPlu] = useState(false);
   const [items, setItems] = useState<Product[]>([]);
   const [loading, setLoading] = useState(false);
   const [msg, setMsg] = useState('');
@@ -266,6 +267,14 @@ export default function WarehouseTab({ meta, onRefreshMeta }: Props) {
                 options={meta.categories.map((c) => ({ value: c.id, label: c.name }))}
                 className="flex-1 min-w-[200px]"
               />
+              <Button
+                variant={onlyPlu ? 'default' : 'outline'}
+                size="sm"
+                onClick={() => setOnlyPlu((v) => !v)}
+              >
+                <Hash className="h-3.5 w-3.5" />
+                <span>Faqat PLU</span>
+              </Button>
               <Button variant="outline" size="sm" onClick={capitalizeScope} disabled={loading}>
                 <Sparkles className="h-3.5 w-3.5" />
                 <span>Bosh harfni katta qilish</span>
@@ -306,7 +315,7 @@ export default function WarehouseTab({ meta, onRefreshMeta }: Props) {
 
       {/* Product cards */}
       <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5">
-        {items.map((p) => {
+        {(mode === 'category' && onlyPlu ? items.filter((p) => Boolean(p.plu)) : items).map((p) => {
           const markup = p.cost > 0 && p.sell > 0 ? Math.round(((p.sell - p.cost) / p.cost) * 100) : 0;
           return (
             <Card key={p.id}>
