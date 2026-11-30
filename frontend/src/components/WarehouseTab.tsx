@@ -310,8 +310,8 @@ export default function WarehouseTab({ meta, onRefreshMeta }: Props) {
         </CardContent>
       </Card>
 
-      {loading && <Card><CardContent className="p-4 text-sm text-zinc-500">Yuklanmoqda...</CardContent></Card>}
-      {!loading && msg && <Card><CardContent className="p-4 text-sm text-zinc-500">{msg}</CardContent></Card>}
+      {loading && <Card><CardContent className="p-4 text-sm text-zinc-500 dark:text-zinc-400">Yuklanmoqda...</CardContent></Card>}
+      {!loading && msg && <Card><CardContent className="p-4 text-sm text-zinc-500 dark:text-zinc-400">{msg}</CardContent></Card>}
 
       {/* Product cards */}
       <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5">
@@ -322,8 +322,8 @@ export default function WarehouseTab({ meta, onRefreshMeta }: Props) {
               <CardContent className="p-3.5 flex flex-col gap-2.5">
                 <div className="flex items-start justify-between gap-2">
                   <div className="min-w-0">
-                    <h3 className="text-sm font-semibold text-zinc-900 leading-snug">{p.name}</h3>
-                    {p.sku && <span className="text-[11px] text-zinc-400">SKU: {p.sku}</span>}
+                    <h3 className="text-sm font-semibold text-zinc-900 dark:text-zinc-100 leading-snug">{p.name}</h3>
+                    {p.sku && <span className="text-[11px] text-zinc-400 dark:text-zinc-500">SKU: {p.sku}</span>}
                   </div>
                   <Button variant="ghost" size="sm" onClick={() => openEdit(p)} className="h-8 w-8 p-0">
                     <Pencil className="h-3.5 w-3.5" />
@@ -348,28 +348,28 @@ export default function WarehouseTab({ meta, onRefreshMeta }: Props) {
                 </div>
 
                 {p.breakdown && p.breakdown.includes(',') && (
-                  <p className="text-xs text-zinc-500">{p.breakdown}</p>
+                  <p className="text-xs text-zinc-500 dark:text-zinc-400">{p.breakdown}</p>
                 )}
 
                 {/* Prices */}
-                <div className="grid grid-cols-2 gap-2 pt-2 border-t border-zinc-100 text-xs">
+                <div className="grid grid-cols-2 gap-2 pt-2 border-t border-zinc-100 dark:border-zinc-800 text-xs">
                   <div>
-                    <span className="text-zinc-400 block">Kelish narxi</span>
-                    <span className="font-semibold text-zinc-900">
+                    <span className="text-zinc-400 dark:text-zinc-500 block">Kelish narxi</span>
+                    <span className="font-semibold text-zinc-900 dark:text-zinc-100">
                       {p.cost > 0 ? `${fmt(p.cost)} so'm` : '—'}
                     </span>
                   </div>
                   <div>
-                    <span className="text-zinc-400 block">Sotish narxi</span>
-                    <span className="font-semibold text-zinc-900">
+                    <span className="text-zinc-400 dark:text-zinc-500 block">Sotish narxi</span>
+                    <span className="font-semibold text-zinc-900 dark:text-zinc-100">
                       {p.sell > 0 ? `${fmt(p.sell)} so'm` : '—'}
-                      {markup > 0 && <span className="text-emerald-600 font-medium"> (+{markup}%)</span>}
+                      {markup > 0 && <span className="text-emerald-600 dark:text-emerald-400 font-medium"> (+{markup}%)</span>}
                     </span>
                   </div>
                 </div>
 
                 {/* Category & Supplier */}
-                <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-zinc-100 text-xs text-zinc-500">
+                <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-zinc-100 dark:border-zinc-800 text-xs text-zinc-500 dark:text-zinc-400">
                   <span className="inline-flex items-center gap-1">
                     <Folder className="h-3 w-3" />
                     {p.category_name}
@@ -388,11 +388,11 @@ export default function WarehouseTab({ meta, onRefreshMeta }: Props) {
       {/* Edit Dialog */}
       {editing && (
         <div
-          className="fixed inset-0 z-50 bg-black/50 backdrop-blur-xs flex items-end sm:items-center justify-center sm:p-4"
+          className="fixed inset-0 z-50 bg-black/50 dark:bg-black/70 backdrop-blur-xs flex items-end sm:items-center justify-center sm:p-4"
           onClick={() => setEditing(null)}
         >
           <div
-            className="w-full max-w-md bg-white border border-zinc-200 rounded-t-2xl sm:rounded-2xl p-4 flex flex-col gap-3 max-h-[90dvh] overflow-y-auto"
+            className="w-full max-w-md bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 rounded-t-2xl sm:rounded-2xl p-4 flex flex-col gap-3 max-h-[90dvh] overflow-y-auto"
             onClick={(e) => e.stopPropagation()}
           >
             <div className="flex items-center justify-between">
@@ -402,7 +402,7 @@ export default function WarehouseTab({ meta, onRefreshMeta }: Props) {
               </Button>
             </div>
             <div>
-              <label className="text-xs font-medium text-zinc-500 mb-1 block">Nomi</label>
+              <label className="text-xs font-medium text-zinc-500 dark:text-zinc-400 mb-1 block">Nomi</label>
               <Input
                 value={edName}
                 onChange={(e) => {
@@ -412,11 +412,11 @@ export default function WarehouseTab({ meta, onRefreshMeta }: Props) {
               />
             </div>
             <div>
-              <label className="text-xs font-medium text-zinc-500 mb-1 block">PLU kodi</label>
+              <label className="text-xs font-medium text-zinc-500 dark:text-zinc-400 mb-1 block">PLU kodi</label>
               <Input value={edPlu} onChange={(e) => setEdPlu(e.target.value)} />
             </div>
             <div>
-              <label className="text-xs font-medium text-zinc-500 mb-1 block">Shtrix-kod</label>
+              <label className="text-xs font-medium text-zinc-500 dark:text-zinc-400 mb-1 block">Shtrix-kod</label>
               <div className="flex gap-2">
                 <Input value={edBarcode} onChange={(e) => setEdBarcode(e.target.value)} />
                 <Button variant="outline" size="icon" onClick={() => setScanFor('edit')}>
@@ -425,7 +425,7 @@ export default function WarehouseTab({ meta, onRefreshMeta }: Props) {
               </div>
             </div>
             <div>
-              <label className="text-xs font-medium text-zinc-500 mb-1 block">Kategoriya</label>
+              <label className="text-xs font-medium text-zinc-500 dark:text-zinc-400 mb-1 block">Kategoriya</label>
               <SearchSelect
                 value={edCat}
                 onChange={setEdCat}

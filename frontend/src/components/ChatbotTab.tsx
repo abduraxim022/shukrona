@@ -138,7 +138,7 @@ export default function ChatbotTab({ meta }: Props) {
 
   return (
     <div className="flex-1 min-h-0 flex flex-col gap-2.5">
-      <div className="flex-1 min-h-0 overflow-y-auto rounded-xl border border-zinc-200 bg-zinc-50 p-3 flex flex-col gap-2.5">
+      <div className="flex-1 min-h-0 overflow-y-auto rounded-xl border border-zinc-200 dark:border-zinc-800 bg-zinc-50 dark:bg-zinc-900/50 p-3 flex flex-col gap-2.5">
         {messages.map((m, idx) => {
           const isBusy = busyIdx === idx;
           return (
@@ -146,8 +146,8 @@ export default function ChatbotTab({ meta }: Props) {
               key={idx}
               className={`max-w-[92%] sm:max-w-[82%] rounded-xl px-3.5 py-2.5 text-sm ${
                 m.role === 'user'
-                  ? 'self-end bg-zinc-900 text-zinc-50'
-                  : 'self-start bg-white border border-zinc-200 text-zinc-900'
+                  ? 'self-end bg-zinc-900 text-zinc-50 dark:bg-zinc-100 dark:text-zinc-900'
+                  : 'self-start bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 text-zinc-900 dark:text-zinc-100'
               }`}
             >
               <div className="flex items-center gap-1.5 mb-1 text-[11px] font-medium opacity-60">
@@ -160,8 +160,8 @@ export default function ChatbotTab({ meta }: Props) {
               {m.products && m.products.length > 0 && (
                 <div className="mt-2.5 flex flex-col gap-2">
                   {m.products.map((p) => (
-                    <div key={p.id} className="rounded-lg border border-zinc-200 bg-zinc-50 p-2.5 text-xs flex flex-col gap-1">
-                      <div className="font-semibold text-zinc-900">{p.name}</div>
+                    <div key={p.id} className="rounded-lg border border-zinc-200 dark:border-zinc-800 bg-zinc-50 dark:bg-zinc-950/60 p-2.5 text-xs flex flex-col gap-1">
+                      <div className="font-semibold text-zinc-900 dark:text-zinc-100">{p.name}</div>
                       <div className="flex flex-wrap gap-1">
                         <Badge variant={p.stock > 0 ? 'success' : 'secondary'}>
                           Qoldiq: {p.stock} {p.unit}
@@ -169,11 +169,11 @@ export default function ChatbotTab({ meta }: Props) {
                         {p.plu && <Badge variant="outline">PLU: {p.plu}</Badge>}
                         {p.barcode && <Badge variant="outline">{p.barcode}</Badge>}
                       </div>
-                      <div className="text-zinc-600">
+                      <div className="text-zinc-600 dark:text-zinc-300">
                         Kelish: <b>{p.cost > 0 ? `${fmt(p.cost)} so'm` : '—'}</b> | Sotish:{' '}
                         <b>{p.sell > 0 ? `${fmt(p.sell)} so'm` : '—'}</b>
                       </div>
-                      <div className="text-zinc-500">
+                      <div className="text-zinc-500 dark:text-zinc-400">
                         {p.category_name} • {p.supplier_names.join(', ') || "Taminotchi ko'rsatilmagan"}
                       </div>
                     </div>
@@ -182,31 +182,31 @@ export default function ChatbotTab({ meta }: Props) {
               )}
 
               {m.report && (
-                <div className="mt-2.5 rounded-lg border border-zinc-200 bg-zinc-50 p-3 text-xs flex flex-col gap-2.5">
+                <div className="mt-2.5 rounded-lg border border-zinc-200 dark:border-zinc-800 bg-zinc-50 dark:bg-zinc-950/60 p-3 text-xs flex flex-col gap-2.5">
                   <div className="grid grid-cols-2 gap-2">
                     <div>
-                      <span className="text-zinc-400 block">Jami savdo</span>
-                      <span className="text-sm font-semibold text-zinc-900">{fmt(m.report.gross_sales)} so'm</span>
+                      <span className="text-zinc-400 dark:text-zinc-500 block">Jami savdo</span>
+                      <span className="text-sm font-semibold text-zinc-900 dark:text-zinc-100">{fmt(m.report.gross_sales)} so'm</span>
                     </div>
                     <div>
-                      <span className="text-zinc-400 block">Sof foyda</span>
-                      <span className="text-sm font-semibold text-emerald-700">{fmt(m.report.profit)} so'm</span>
+                      <span className="text-zinc-400 dark:text-zinc-500 block">Sof foyda</span>
+                      <span className="text-sm font-semibold text-emerald-700 dark:text-emerald-400">{fmt(m.report.profit)} so'm</span>
                     </div>
                     <div>
-                      <span className="text-zinc-400 block">Cheklar soni</span>
-                      <span className="font-medium text-zinc-800">{m.report.receipts} ta</span>
+                      <span className="text-zinc-400 dark:text-zinc-500 block">Cheklar soni</span>
+                      <span className="font-medium text-zinc-800 dark:text-zinc-200">{m.report.receipts} ta</span>
                     </div>
                     <div>
-                      <span className="text-zinc-400 block">O'rtacha chek</span>
-                      <span className="font-medium text-zinc-800">{fmt(m.report.average_receipt)} so'm</span>
+                      <span className="text-zinc-400 dark:text-zinc-500 block">O'rtacha chek</span>
+                      <span className="font-medium text-zinc-800 dark:text-zinc-200">{fmt(m.report.average_receipt)} so'm</span>
                     </div>
                   </div>
-                  <div className="border-t border-zinc-200 pt-2 flex flex-col gap-1.5">
-                    <span className="text-[11px] font-medium text-zinc-500">To'lov turlari bo'yicha</span>
+                  <div className="border-t border-zinc-200 dark:border-zinc-800 pt-2 flex flex-col gap-1.5">
+                    <span className="text-[11px] font-medium text-zinc-500 dark:text-zinc-400">To'lov turlari bo'yicha</span>
                     {m.report.payment_methods.map((pm) => (
                       <div key={pm.name} className="flex items-center justify-between">
-                        <span className="text-zinc-700 font-medium">{pm.name}</span>
-                        <span className="font-semibold text-zinc-900">{fmt(pm.gross_sales)} so'm</span>
+                        <span className="text-zinc-700 dark:text-zinc-300 font-medium">{pm.name}</span>
+                        <span className="font-semibold text-zinc-900 dark:text-zinc-100">{fmt(pm.gross_sales)} so'm</span>
                       </div>
                     ))}
                   </div>
@@ -215,7 +215,7 @@ export default function ChatbotTab({ meta }: Props) {
 
               {/* Interactive partial/missing fields wizard for add_stock */}
               {m.add_draft && (
-                <div className="mt-2.5 rounded-lg border border-zinc-200 bg-zinc-50 p-3 text-zinc-900 flex flex-col gap-2.5">
+                <div className="mt-2.5 rounded-lg border border-zinc-200 dark:border-zinc-800 bg-zinc-50 dark:bg-zinc-950/60 p-3 text-zinc-900 dark:text-zinc-100 flex flex-col gap-2.5">
                   <div className="flex flex-wrap gap-1">
                     <Badge variant="success">{m.add_draft.name} (+{m.add_draft.qty} {m.add_draft.unit})</Badge>
                     {!m.add_draft.missing.supplier && (
@@ -227,17 +227,17 @@ export default function ChatbotTab({ meta }: Props) {
                   </div>
 
                   {m.add_draft.resolved ? (
-                    <div className="text-xs font-semibold text-emerald-700">{m.add_draft.resolved}</div>
+                    <div className="text-xs font-semibold text-emerald-700 dark:text-emerald-400">{m.add_draft.resolved}</div>
                   ) : (
                     <>
                       {m.add_draft.missing.cost && (
                         <div>
                           <div className="flex items-center justify-between mb-1">
-                            <span className="text-xs font-medium text-zinc-600">Kelish narxi (so'm)</span>
+                            <span className="text-xs font-medium text-zinc-600 dark:text-zinc-400">Kelish narxi (so'm)</span>
                             <button
                               type="button"
                               onClick={() => skipDraftField(idx, 'cost')}
-                              className="inline-flex items-center gap-1 text-[11px] text-zinc-500 hover:text-zinc-900 cursor-pointer"
+                              className="inline-flex items-center gap-1 text-[11px] text-zinc-500 dark:text-zinc-400 hover:text-zinc-900 dark:hover:text-zinc-100 cursor-pointer"
                             >
                               <SkipForward className="h-3 w-3" /> O'tkazib yuborish
                             </button>
@@ -254,11 +254,11 @@ export default function ChatbotTab({ meta }: Props) {
                       {m.add_draft.missing.sell && (
                         <div className="flex flex-col gap-1.5">
                           <div className="flex items-center justify-between">
-                            <span className="text-xs font-medium text-zinc-600">Sotish narxi (so'm)</span>
+                            <span className="text-xs font-medium text-zinc-600 dark:text-zinc-400">Sotish narxi (so'm)</span>
                             <button
                               type="button"
                               onClick={() => skipDraftField(idx, 'sell')}
-                              className="inline-flex items-center gap-1 text-[11px] text-zinc-500 hover:text-zinc-900 cursor-pointer"
+                              className="inline-flex items-center gap-1 text-[11px] text-zinc-500 dark:text-zinc-400 hover:text-zinc-900 dark:hover:text-zinc-100 cursor-pointer"
                             >
                               <SkipForward className="h-3 w-3" /> O'tkazib yuborish
                             </button>
@@ -293,11 +293,11 @@ export default function ChatbotTab({ meta }: Props) {
                       {m.add_draft.missing.supplier && (
                         <div>
                           <div className="flex items-center justify-between mb-1">
-                            <span className="text-xs font-medium text-zinc-600">Taminotchi</span>
+                            <span className="text-xs font-medium text-zinc-600 dark:text-zinc-400">Taminotchi</span>
                             <button
                               type="button"
                               onClick={() => skipDraftField(idx, 'supplier')}
-                              className="inline-flex items-center gap-1 text-[11px] text-zinc-500 hover:text-zinc-900 cursor-pointer"
+                              className="inline-flex items-center gap-1 text-[11px] text-zinc-500 dark:text-zinc-400 hover:text-zinc-900 dark:hover:text-zinc-100 cursor-pointer"
                             >
                               <SkipForward className="h-3 w-3" /> O'tkazib yuborish
                             </button>
@@ -318,11 +318,11 @@ export default function ChatbotTab({ meta }: Props) {
                       {m.add_draft.missing.category && (
                         <div>
                           <div className="flex items-center justify-between mb-1">
-                            <span className="text-xs font-medium text-zinc-600">Kategoriya</span>
+                            <span className="text-xs font-medium text-zinc-600 dark:text-zinc-400">Kategoriya</span>
                             <button
                               type="button"
                               onClick={() => skipDraftField(idx, 'category')}
-                              className="inline-flex items-center gap-1 text-[11px] text-zinc-500 hover:text-zinc-900 cursor-pointer"
+                              className="inline-flex items-center gap-1 text-[11px] text-zinc-500 dark:text-zinc-400 hover:text-zinc-900 dark:hover:text-zinc-100 cursor-pointer"
                             >
                               <SkipForward className="h-3 w-3" /> O'tkazib yuborish
                             </button>
@@ -355,14 +355,14 @@ export default function ChatbotTab({ meta }: Props) {
               )}
 
               {m.confirm && (
-                <div className="mt-2.5 rounded-lg border border-amber-200 bg-amber-50 p-3 text-zinc-900">
-                  <div className="flex items-center gap-1.5 text-xs font-semibold text-amber-800">
+                <div className="mt-2.5 rounded-lg border border-amber-200 dark:border-amber-900/60 bg-amber-50 dark:bg-amber-950/30 p-3 text-zinc-900 dark:text-zinc-100">
+                  <div className="flex items-center gap-1.5 text-xs font-semibold text-amber-800 dark:text-amber-400">
                     <AlertTriangle className="h-3.5 w-3.5" />
                     <span>{m.confirm.title}</span>
                   </div>
-                  <div className="whitespace-pre-line text-xs text-zinc-700 my-1.5">{m.confirm.details}</div>
+                  <div className="whitespace-pre-line text-xs text-zinc-700 dark:text-zinc-300 my-1.5">{m.confirm.details}</div>
                   {m.confirm.resolved ? (
-                    <div className="text-xs font-semibold text-emerald-700">{m.confirm.resolved}</div>
+                    <div className="text-xs font-semibold text-emerald-700 dark:text-emerald-400">{m.confirm.resolved}</div>
                   ) : (
                     <div className="flex flex-wrap gap-2">
                       <Button
@@ -390,8 +390,8 @@ export default function ChatbotTab({ meta }: Props) {
         })}
 
         {sending && (
-          <div className="self-start rounded-xl px-3.5 py-2.5 text-sm bg-white border border-zinc-200 text-zinc-600 flex items-center gap-2">
-            <Loader2 className="h-4 w-4 animate-spin text-zinc-900" />
+          <div className="self-start rounded-xl px-3.5 py-2.5 text-sm bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 text-zinc-600 dark:text-zinc-300 flex items-center gap-2">
+            <Loader2 className="h-4 w-4 animate-spin text-zinc-900 dark:text-zinc-100" />
             <span className="animate-pulse">Buyruq bajarilmoqda...</span>
           </div>
         )}

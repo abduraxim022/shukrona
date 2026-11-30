@@ -8,6 +8,15 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    id: '2026-12-01-0310',
+    version: 'v1.7',
+    commit: 'latest',
+    datetime: '2026-12-01 03:10',
+    items: [
+      'Tungi rejim (Dark Mode) qo\'shildi — yuqori paneldagi quyosh/oy tugmasi orqali almashtiriladi va xotirada saqlanadi',
+    ],
+  },
+  {
     id: '2026-12-01-0300',
     version: 'v1.6',
     commit: 'latest',

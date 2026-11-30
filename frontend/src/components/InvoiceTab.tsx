@@ -113,7 +113,7 @@ export default function InvoiceTab({ meta }: Props) {
             </p>
           </div>
           <label>
-            <span className="inline-flex h-10 items-center justify-center gap-2 rounded-lg bg-zinc-900 px-4 text-sm font-medium text-white hover:bg-zinc-800 cursor-pointer">
+            <span className="inline-flex h-10 items-center justify-center gap-2 rounded-lg bg-zinc-900 px-4 text-sm font-medium text-white hover:bg-zinc-800 dark:bg-zinc-100 dark:text-zinc-900 dark:hover:bg-zinc-200 cursor-pointer">
               <Upload className="h-4 w-4" />
               <span>{analyzing ? 'Tahlil qilinmoqda...' : 'Rasm tanlash'}</span>
             </span>
@@ -123,7 +123,7 @@ export default function InvoiceTab({ meta }: Props) {
       </Card>
 
       {resultMsg && (
-        <Card className={resultOk ? 'border-emerald-300 bg-emerald-50/50' : 'border-red-300 bg-red-50/50'}>
+        <Card className={resultOk ? 'border-emerald-300 bg-emerald-50/50 dark:border-emerald-800 dark:bg-emerald-950/30 dark:text-emerald-200' : 'border-red-300 bg-red-50/50 dark:border-red-800 dark:bg-red-950/30 dark:text-red-200'}>
           <CardContent className="p-3.5 text-sm whitespace-pre-line">{resultMsg}</CardContent>
         </Card>
       )}

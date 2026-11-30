@@ -286,25 +286,25 @@ export default function AddProductTab({ meta }: Props) {
               </div>
               {searching && <span className="text-xs text-zinc-400">Qidirilmoqda...</span>}
               {!searching && matches.length > 0 && !selectedExisting && (
-                <div className="flex flex-col gap-1 max-h-40 overflow-y-auto border border-zinc-200 rounded-lg p-1 bg-zinc-50">
+                <div className="flex flex-col gap-1 max-h-40 overflow-y-auto border border-zinc-200 dark:border-zinc-800 rounded-lg p-1 bg-zinc-50 dark:bg-zinc-950">
                   {matches.slice(0, 6).map((m) => (
                     <button
                       key={m.id}
                       type="button"
                       onClick={() => selectProduct(m)}
-                      className="text-left rounded-md px-2.5 py-2 text-xs bg-white border border-zinc-200 hover:bg-zinc-100 cursor-pointer flex items-center justify-between gap-2"
+                      className="text-left rounded-md px-2.5 py-2 text-xs bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 hover:bg-zinc-100 dark:hover:bg-zinc-800 cursor-pointer flex items-center justify-between gap-2"
                     >
-                      <span className="font-medium text-zinc-900 truncate">{m.name}</span>
-                      <span className="text-zinc-500 shrink-0">{m.stock} {m.unit}</span>
+                      <span className="font-medium text-zinc-900 dark:text-zinc-100 truncate">{m.name}</span>
+                      <span className="text-zinc-500 dark:text-zinc-400 shrink-0">{m.stock} {m.unit}</span>
                     </button>
                   ))}
                 </div>
               )}
               {selectedExisting && (
-                <div className="rounded-lg border border-emerald-200 bg-emerald-50/50 p-2.5 flex items-center justify-between gap-2 text-xs">
+                <div className="rounded-lg border border-emerald-200 dark:border-emerald-900/60 bg-emerald-50/50 dark:bg-emerald-950/30 p-2.5 flex items-center justify-between gap-2 text-xs">
                   <div>
-                    <div className="font-semibold text-zinc-900">{selectedExisting.name}</div>
-                    <div className="text-zinc-600">
+                    <div className="font-semibold text-zinc-900 dark:text-zinc-100">{selectedExisting.name}</div>
+                    <div className="text-zinc-600 dark:text-zinc-300">
                       Qoldiq: {selectedExisting.stock} {selectedExisting.unit}
                       {selectedExisting.barcode ? ` • ${selectedExisting.barcode}` : ''}
                     </div>
@@ -406,7 +406,7 @@ export default function AddProductTab({ meta }: Props) {
           </Button>
 
           {status && (
-            <p className={`text-xs font-medium ${statusOk ? 'text-emerald-700' : 'text-red-600'}`}>{status}</p>
+            <p className={`text-xs font-medium ${statusOk ? 'text-emerald-700 dark:text-emerald-400' : 'text-red-600 dark:text-red-400'}`}>{status}</p>
           )}
         </CardContent>
       </Card>
@@ -424,16 +424,16 @@ export default function AddProductTab({ meta }: Props) {
               {queue.map((it, idx) => (
                 <div
                   key={idx}
-                  className="rounded-lg border border-zinc-200 bg-zinc-50 p-2.5 flex items-center justify-between gap-2 text-xs"
+                  className="rounded-lg border border-zinc-200 dark:border-zinc-800 bg-zinc-50 dark:bg-zinc-950/60 p-2.5 flex items-center justify-between gap-2 text-xs"
                 >
                   <div className="min-w-0">
                     <div className="flex items-center gap-1.5 flex-wrap">
-                      <span className="font-semibold text-zinc-900 truncate">{it.ai_name}</span>
+                      <span className="font-semibold text-zinc-900 dark:text-zinc-100 truncate">{it.ai_name}</span>
                       <Badge variant={it.is_new ? 'outline' : 'success'}>
                         {it.is_new ? 'Yangi' : 'Mavjud'}
                       </Badge>
                     </div>
-                    <div className="text-zinc-600 mt-0.5">
+                    <div className="text-zinc-600 dark:text-zinc-400 mt-0.5">
                       {it.quantity} {it.unit_label}
                       {it.purchase_price > 0 ? ` • Kelish: ${fmt(it.purchase_price)}` : ''}
                       {it.selling_price > 0 ? ` • Sotish: ${fmt(it.selling_price)}` : ''}
@@ -452,7 +452,7 @@ export default function AddProductTab({ meta }: Props) {
             </div>
 
             <div>
-              <label className="text-xs font-medium text-zinc-500 mb-1 block">Taminotchi (ixtiyoriy)</label>
+              <label className="text-xs font-medium text-zinc-500 dark:text-zinc-400 mb-1 block">Taminotchi (ixtiyoriy)</label>
               <SearchSelect
                 value={supplierId}
                 onChange={setSupplierId}
@@ -464,8 +464,8 @@ export default function AddProductTab({ meta }: Props) {
             </div>
 
             <div className="flex items-center justify-between pt-1">
-              <div className="text-xs text-zinc-500">
-                Jami: <b className="text-zinc-900 text-sm">{fmt(totalQueueSum)} so'm</b>
+              <div className="text-xs text-zinc-500 dark:text-zinc-400">
+                Jami: <b className="text-zinc-900 dark:text-zinc-100 text-sm">{fmt(totalQueueSum)} so'm</b>
               </div>
               <Button onClick={uploadAllToBito} disabled={uploading}>
                 {uploading ? <Loader2 className="h-4 w-4 animate-spin" /> : <UploadCloud className="h-4 w-4" />}

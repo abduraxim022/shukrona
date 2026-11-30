@@ -74,7 +74,7 @@ export function SearchSelect({
           setOpen((v) => !v);
           setQuery('');
         }}
-        className="flex h-10 w-full items-center justify-between gap-2 rounded-lg border border-zinc-200 bg-white px-3 text-left text-sm text-zinc-900 hover:bg-zinc-50 cursor-pointer"
+        className="flex h-10 w-full items-center justify-between gap-2 rounded-lg border border-zinc-200 bg-white px-3 text-left text-sm text-zinc-900 hover:bg-zinc-50 dark:border-zinc-800 dark:bg-zinc-950 dark:text-zinc-100 dark:hover:bg-zinc-900 cursor-pointer"
       >
         <span className="truncate">{selected ? selected.label : placeholder}</span>
         <ChevronDown className="h-4 w-4 text-zinc-400 shrink-0" />
@@ -83,24 +83,24 @@ export function SearchSelect({
       {open && (
         <div
           className={cn(
-            'absolute z-50 w-full rounded-xl border border-zinc-200 bg-white p-1.5 shadow-lg',
+            'absolute z-50 w-full rounded-xl border border-zinc-200 bg-white p-1.5 shadow-lg dark:border-zinc-800 dark:bg-zinc-900',
             openUp ? 'bottom-full mb-1.5' : 'top-full mt-1.5'
           )}
         >
-          <div className="flex items-center gap-1.5 border-b border-zinc-100 px-2 pb-1.5 mb-1">
+          <div className="flex items-center gap-1.5 border-b border-zinc-100 dark:border-zinc-800 px-2 pb-1.5 mb-1">
             <Search className="h-3.5 w-3.5 text-zinc-400 shrink-0" />
             <input
               value={query}
               onChange={(e) => setQuery(e.target.value)}
               placeholder={searchPlaceholder}
               autoFocus
-              className="h-8 w-full bg-transparent text-base md:text-sm text-zinc-900 placeholder:text-zinc-400 focus:outline-none"
+              className="h-8 w-full bg-transparent text-base md:text-sm text-zinc-900 dark:text-zinc-100 placeholder:text-zinc-400 focus:outline-none"
             />
             {query && (
               <button
                 type="button"
                 onClick={() => setQuery('')}
-                className="text-zinc-400 hover:text-zinc-700 cursor-pointer"
+                className="text-zinc-400 hover:text-zinc-700 dark:hover:text-zinc-200 cursor-pointer"
               >
                 <X className="h-3.5 w-3.5" />
               </button>
@@ -124,7 +124,9 @@ export function SearchSelect({
                     }}
                     className={cn(
                       'flex w-full shrink-0 items-center justify-between gap-2 rounded-lg px-2.5 py-2 text-left text-sm transition-colors cursor-pointer',
-                      isSel ? 'bg-zinc-900 text-white' : 'text-zinc-800 hover:bg-zinc-100'
+                      isSel
+                        ? 'bg-zinc-900 text-white dark:bg-zinc-100 dark:text-zinc-900'
+                        : 'text-zinc-800 hover:bg-zinc-100 dark:text-zinc-200 dark:hover:bg-zinc-800'
                     )}
                   >
                     <span className="truncate">{opt.label}</span>

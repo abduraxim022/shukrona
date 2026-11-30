@@ -133,16 +133,16 @@ export default function BarcodeScannerModal({ onDetected, onClose }: Props) {
 
   return (
     <div
-      className="fixed inset-0 z-50 bg-black/50 backdrop-blur-xs flex items-end sm:items-center justify-center sm:p-4"
+      className="fixed inset-0 z-50 bg-black/50 dark:bg-black/70 backdrop-blur-xs flex items-end sm:items-center justify-center sm:p-4"
       onClick={onClose}
     >
       <div
-        className="w-full max-w-md bg-white border border-zinc-200 rounded-t-2xl sm:rounded-2xl p-4 flex flex-col gap-3"
+        className="w-full max-w-md bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 rounded-t-2xl sm:rounded-2xl p-4 flex flex-col gap-3"
         onClick={(e) => e.stopPropagation()}
       >
         <div className="flex items-center justify-between">
           <div className="flex items-center gap-2 text-sm font-semibold">
-            <Camera className="h-4 w-4 text-zinc-700" />
+            <Camera className="h-4 w-4 text-zinc-700 dark:text-zinc-300" />
             <span>Shtrix-kod skaneri</span>
           </div>
           <Button variant="ghost" size="sm" onClick={onClose}>
@@ -153,13 +153,13 @@ export default function BarcodeScannerModal({ onDetected, onClose }: Props) {
         <div id="qr-reader-box" className="w-full min-h-[240px] rounded-xl overflow-hidden bg-zinc-950" />
 
         {error && (
-          <div className="text-xs text-red-700 bg-red-50 border border-red-200 p-2.5 rounded-lg">
+          <div className="text-xs text-red-700 dark:text-red-300 bg-red-50 dark:bg-red-950/40 border border-red-200 dark:border-red-900/60 p-2.5 rounded-lg">
             {error}
           </div>
         )}
 
         <label className="w-full">
-          <span className="inline-flex w-full h-10 items-center justify-center gap-2 rounded-lg border border-zinc-200 bg-zinc-50 hover:bg-zinc-100 text-sm font-medium cursor-pointer">
+          <span className="inline-flex w-full h-10 items-center justify-center gap-2 rounded-lg border border-zinc-200 dark:border-zinc-800 bg-zinc-50 dark:bg-zinc-800 hover:bg-zinc-100 dark:hover:bg-zinc-700 text-sm font-medium cursor-pointer">
             <ImagePlus className="h-4 w-4" />
             <span>{busyImg ? "AI o'qiyapti..." : "Yoki rasmdan AI bilan o'qish"}</span>
           </span>
