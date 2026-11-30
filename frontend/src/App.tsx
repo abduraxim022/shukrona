@@ -1,8 +1,8 @@
 import { useEffect, useRef, useState } from 'react';
-import { Bell, Bot, FileText, Lock, LogOut, Package, PlusCircle, RefreshCw, Store, X } from 'lucide-react';
+import { Bell, Bot, Check, CheckCheck, FileText, Lock, LogOut, Package, PlusCircle, RefreshCw, Store, X } from 'lucide-react';
 import { apiFetch, setToken } from './api';
 import type { MetaData } from './api';
-import { CHANGELOG, LATEST_VERSION } from './changelog';
+import { CHANGELOG } from './changelog';
 import { Button } from './components/ui/button';
 import { Card, CardContent } from './components/ui/card';
 import { Input } from './components/ui/input';
@@ -22,9 +22,27 @@ export default function App() {
   const [pullDist, setPullDist] = useState(0);
   const [refreshing, setRefreshing] = useState(false);
   const [showUpdates, setShowUpdates] = useState(false);
-  const [hasUnread, setHasUnread] = useState(() => localStorage.getItem('shukrona_seen_ver') !== LATEST_VERSION);
+  const [readMap, setReadMap] = useState<Record<string, string>>(() => {
+    try {
+      return JSON.parse(localStorage.getItem('shukrona_read_notifs') || '{}');
+    } catch {
+      return {};
+    }
+  });
+  const unreadCount = CHANGELOG.filter((c) => !readMap[c.id]).length;
   const touchStartY = useRef<number | null>(null);
   const mainRef = useRef<HTMLElement>(null);
+
+  function markAllRead() {
+    const now = new Date();
+    const hhmm = `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
+    const next = { ...readMap };
+    for (const c of CHANGELOG) {
+      if (!next[c.id]) next[c.id] = hhmm;
+    }
+    setReadMap(next);
+    localStorage.setItem('shukrona_read_notifs', JSON.stringify(next));
+  }
 
   async function checkAuth() {
     try {
@@ -175,15 +193,13 @@ export default function App() {
               variant="ghost"
               size="sm"
               className="relative"
-              onClick={() => {
-                setShowUpdates(true);
-                setHasUnread(false);
-                localStorage.setItem('shukrona_seen_ver', LATEST_VERSION);
-              }}
+              onClick={() => setShowUpdates(true)}
               title="Yangilanishlar"
             >
               <Bell className="h-4 w-4" />
-              {hasUnread && <span className="absolute top-1.5 right-1.5 h-2 w-2 rounded-full bg-emerald-500" />}
+              {unreadCount > 0 && (
+                <span className="absolute top-1.5 right-1.5 h-2 w-2 rounded-full bg-emerald-500" />
+              )}
             </Button>
             <Button
               variant="ghost"
@@ -263,24 +279,49 @@ export default function App() {
                 <Bell className="h-4 w-4 text-zinc-700" />
                 <span>Yangilanishlar</span>
               </div>
-              <Button variant="ghost" size="sm" onClick={() => setShowUpdates(false)}>
-                <X className="h-4 w-4" />
-              </Button>
+              <div className="flex items-center gap-1">
+                {unreadCount > 0 && (
+                  <Button variant="outline" size="sm" onClick={markAllRead}>
+                    <CheckCheck className="h-3.5 w-3.5" />
+                    <span>O'qilgan deb belgilash</span>
+                  </Button>
+                )}
+                <Button variant="ghost" size="sm" onClick={() => setShowUpdates(false)}>
+                  <X className="h-4 w-4" />
+                </Button>
+              </div>
             </div>
             <div className="flex flex-col gap-3">
-              {CHANGELOG.map((ch) => (
-                <div key={ch.version} className="rounded-xl border border-zinc-200 bg-zinc-50 p-3 flex flex-col gap-2">
-                  <div className="flex items-center justify-between text-xs">
-                    <span className="font-semibold text-zinc-900">{ch.version}</span>
-                    <span className="text-zinc-500">{ch.date}</span>
+              {CHANGELOG.map((ch) => {
+                const readAt = readMap[ch.id];
+                return (
+                  <div
+                    key={ch.id}
+                    className={`rounded-xl border p-3 flex flex-col gap-2 ${
+                      readAt ? 'border-zinc-200 bg-zinc-50' : 'border-emerald-200 bg-emerald-50/40'
+                    }`}
+                  >
+                    <div className="flex items-center justify-between text-xs">
+                      <span className="font-semibold text-zinc-900">{ch.version}</span>
+                      <div className="flex items-center gap-2">
+                        <span className="text-zinc-500">{ch.datetime}</span>
+                        {readAt ? (
+                          <span className="inline-flex items-center gap-0.5 text-[11px] font-medium text-emerald-700">
+                            <Check className="h-3 w-3" /> O'qilgan ({readAt})
+                          </span>
+                        ) : (
+                          <span className="text-[11px] font-semibold text-amber-700">Yangi</span>
+                        )}
+                      </div>
+                    </div>
+                    <ul className="flex flex-col gap-1.5 text-xs text-zinc-700 list-disc pl-4">
+                      {ch.items.map((it, idx) => (
+                        <li key={idx}>{it}</li>
+                      ))}
+                    </ul>
                   </div>
-                  <ul className="flex flex-col gap-1.5 text-xs text-zinc-700 list-disc pl-4">
-                    {ch.items.map((it, idx) => (
-                      <li key={idx}>{it}</li>
-                    ))}
-                  </ul>
-                </div>
-              ))}
+                );
+              })}
             </div>
           </div>
         </div>

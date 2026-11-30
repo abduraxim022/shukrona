@@ -1,5 +1,5 @@
-import { useEffect, useState } from 'react';
-import { Camera, Check, Plus, Search } from 'lucide-react';
+import { useEffect, useRef, useState } from 'react';
+import { Camera, Check, Loader2, Plus, Search } from 'lucide-react';
 import { apiFetch, fmt } from '../api';
 import type { MetaData, Product } from '../api';
 import { Button } from './ui/button';
@@ -32,6 +32,8 @@ export default function AddProductTab({ meta }: Props) {
   const [saving, setSaving] = useState(false);
   const [status, setStatus] = useState('');
   const [statusOk, setStatusOk] = useState(true);
+  const [addedHistory, setAddedHistory] = useState<string[]>([]);
+  const nameInputRef = useRef<HTMLInputElement>(null);
 
   async function findExisting(qOverride?: string) {
     const q = (qOverride ?? searchQ).trim();
@@ -66,7 +68,7 @@ export default function AddProductTab({ meta }: Props) {
     }
     setSaving(true);
     try {
-      const res = await apiFetch<{ ok: boolean; product_id: string }>('/api/products/create', {
+      await apiFetch<{ ok: boolean; product_id: string }>('/api/products/create', {
         method: 'POST',
         body: JSON.stringify({
           existing_product_id: isNew ? null : selectedExisting?.id,
@@ -81,15 +83,20 @@ export default function AddProductTab({ meta }: Props) {
           supplier_id: supplierId === 'none' ? '' : supplierId,
         }),
       });
+      const savedLabel = isNew ? name.trim() : (selectedExisting?.name || '');
       setStatusOk(true);
-      setStatus(`Saqlandi (ID: ${res.product_id})`);
+      setStatus(`Saqlandi: ${savedLabel} (yangi shablon tayyor)`);
+      setAddedHistory((prev) => [`${savedLabel} (+${parseFloat(qty) || 0})`, ...prev].slice(0, 5));
       setName('');
       setBarcode('');
       setPlu('');
       setQty('1');
       setCost('0');
       setSell('0');
+      setSearchQ('');
+      setMatches([]);
       setSelectedExisting(null);
+      setTimeout(() => nameInputRef.current?.focus(), 50);
     } catch (e: any) {
       setStatusOk(false);
       setStatus(e.message);
@@ -159,6 +166,7 @@ export default function AddProductTab({ meta }: Props) {
               <div>
                 <label className="text-xs font-medium text-zinc-500 mb-1 block">Mahsulot nomi</label>
                 <Input
+                  ref={nameInputRef}
                   placeholder="Masalan: Andalus kolbasa 1kg"
                   value={name}
                   onChange={(e) => {
@@ -250,12 +258,20 @@ export default function AddProductTab({ meta }: Props) {
           </div>
 
           <Button onClick={handleSave} disabled={saving} className="w-full">
-            <Check className="h-4 w-4" />
+            {saving ? <Loader2 className="h-4 w-4 animate-spin" /> : <Check className="h-4 w-4" />}
             <span>{saving ? 'Saqlanmoqda...' : 'Saqlash'}</span>
           </Button>
 
           {status && (
             <p className={`text-xs font-medium ${statusOk ? 'text-emerald-700' : 'text-red-600'}`}>{status}</p>
+          )}
+          {addedHistory.length > 0 && (
+            <div className="pt-2 border-t border-zinc-100 text-xs text-zinc-500 flex flex-col gap-1">
+              <span className="font-medium text-zinc-600">Oxirgi qo'shilganlar:</span>
+              {addedHistory.map((item, i) => (
+                <span key={i}>• {item}</span>
+              ))}
+            </div>
           )}
         </CardContent>
       </Card>
