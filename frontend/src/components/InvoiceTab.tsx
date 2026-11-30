@@ -224,16 +224,18 @@ export default function InvoiceTab({ meta }: Props) {
                       <label className="text-xs font-medium text-zinc-500 mb-1 block">Kelish narxi</label>
                       <Input
                         type="number"
-                        value={it.purchase_price}
-                        onChange={(e) => updateItem(idx, { purchase_price: parseFloat(e.target.value) || 0 })}
+                        placeholder="0"
+                        value={it.purchase_price || ''}
+                        onChange={(e) => updateItem(idx, { purchase_price: e.target.value === '' ? 0 : (parseFloat(e.target.value) || 0) })}
                       />
                     </div>
                     <div>
                       <label className="text-xs font-medium text-zinc-500 mb-1 block">Sotish narxi</label>
                       <Input
                         type="number"
-                        value={it.selling_price}
-                        onChange={(e) => updateItem(idx, { selling_price: parseFloat(e.target.value) || 0 })}
+                        placeholder="0"
+                        value={it.selling_price || ''}
+                        onChange={(e) => updateItem(idx, { selling_price: e.target.value === '' ? 0 : (parseFloat(e.target.value) || 0) })}
                       />
                     </div>
                   </div>

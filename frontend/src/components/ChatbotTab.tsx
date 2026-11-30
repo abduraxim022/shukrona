@@ -244,8 +244,9 @@ export default function ChatbotTab({ meta }: Props) {
                           </div>
                           <Input
                             type="number"
-                            value={m.add_draft.cost}
-                            onChange={(e) => updateDraft(idx, { cost: parseFloat(e.target.value) || 0 })}
+                            placeholder="Narxni kiriting..."
+                            value={m.add_draft.cost || ''}
+                            onChange={(e) => updateDraft(idx, { cost: e.target.value === '' ? 0 : (parseFloat(e.target.value) || 0) })}
                           />
                         </div>
                       )}
@@ -264,8 +265,9 @@ export default function ChatbotTab({ meta }: Props) {
                           </div>
                           <Input
                             type="number"
-                            value={m.add_draft.sell}
-                            onChange={(e) => updateDraft(idx, { sell: parseFloat(e.target.value) || 0 })}
+                            placeholder="Narxni kiriting..."
+                            value={m.add_draft.sell || ''}
+                            onChange={(e) => updateDraft(idx, { sell: e.target.value === '' ? 0 : (parseFloat(e.target.value) || 0) })}
                           />
                           {m.add_draft.cost > 0 && (
                             <div className="flex flex-wrap gap-1">

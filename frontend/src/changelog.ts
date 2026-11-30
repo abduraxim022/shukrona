@@ -8,6 +8,19 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    id: '2026-12-01-0300',
+    version: 'v1.6',
+    commit: 'latest',
+    datetime: '2026-12-01 03:00',
+    items: [
+      'Qo\'shish sahifasida mahsulotlar ro\'yxatga saqlanib, oxirida "Bitoga yuklash" tugmasi bilan bittada yuklanadigan bo\'ldi',
+      'Yangi mahsulotda O\'lchov birligi bo\'sh va majburiy (required) qilindi',
+      'Mavjudga qo\'shishda onChange qidiruv va shtrix-kod skaneri bilan tovarni darhol topish qo\'shildi',
+      'Shtrix-kod skaneri tezlashtirildi (useBarCodeDetectorIfSupported, 25fps, EAN/UPC/Code128, doimiy kamera ID)',
+      'Chatbotda 03700 muammosi tuzatildi va PLU tahlil qilib bo\'sh PLU tavsiya qilish yaxshilandi',
+    ],
+  },
+  {
     id: '2026-11-30-0746',
     version: 'v1.5',
     commit: '4d393c4',

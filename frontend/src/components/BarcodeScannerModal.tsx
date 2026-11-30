@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { Html5Qrcode } from 'html5-qrcode';
+import { Html5Qrcode, Html5QrcodeSupportedFormats } from 'html5-qrcode';
 import { Camera, ImagePlus, X } from 'lucide-react';
 import { apiFetch } from '../api';
 import { Button } from './ui/button';
@@ -9,6 +9,19 @@ interface Props {
   onClose: () => void;
 }
 
+const CAM_ID_KEY = 'shukrona_rear_cam_id';
+
+const BARCODE_FORMATS = [
+  Html5QrcodeSupportedFormats.EAN_13,
+  Html5QrcodeSupportedFormats.EAN_8,
+  Html5QrcodeSupportedFormats.UPC_A,
+  Html5QrcodeSupportedFormats.UPC_E,
+  Html5QrcodeSupportedFormats.CODE_128,
+  Html5QrcodeSupportedFormats.CODE_39,
+  Html5QrcodeSupportedFormats.ITF,
+  Html5QrcodeSupportedFormats.QR_CODE,
+];
+
 export default function BarcodeScannerModal({ onDetected, onClose }: Props) {
   const [error, setError] = useState('');
   const [busyImg, setBusyImg] = useState(false);
@@ -17,24 +30,75 @@ export default function BarcodeScannerModal({ onDetected, onClose }: Props) {
 
   useEffect(() => {
     const id = 'qr-reader-box';
-    const qr = new Html5Qrcode(id);
+    const qr = new Html5Qrcode(id, {
+      formatsToSupport: BARCODE_FORMATS,
+      verbose: false,
+      experimentalFeatures: { useBarCodeDetectorIfSupported: true },
+    });
     scannerRef.current = qr;
 
-    qr.start(
-      { facingMode: 'environment' },
-      { fps: 12, qrbox: { width: 260, height: 150 } },
-      (decodedText) => {
-        if (doneRef.current) return;
-        const clean = decodedText.trim();
-        if (clean) {
-          doneRef.current = true;
-          qr.stop().catch(() => {}).finally(() => onDetected(clean));
-        }
+    const savedCamId = localStorage.getItem(CAM_ID_KEY);
+    const cameraConfig: string | MediaTrackConstraints = savedCamId
+      ? { deviceId: { exact: savedCamId } }
+      : { facingMode: 'environment' };
+
+    const scanCfg = {
+      fps: 25,
+      disableFlip: true,
+      qrbox: (w: number, h: number) => ({
+        width: Math.min(310, Math.max(200, w - 36)),
+        height: Math.min(130, Math.max(90, Math.floor(h * 0.42))),
+      }),
+      videoConstraints: {
+        ...(typeof cameraConfig === 'object' ? cameraConfig : {}),
+        width: { ideal: 1280 },
+        height: { ideal: 720 },
       },
-      () => {}
-    ).catch((e) => {
-      setError("Kamerani ochib bo'lmadi. Pastdan rasm yuklashingiz mumkin: " + String(e));
-    });
+    };
+
+    const startWithConfig = (cfg: string | MediaTrackConstraints) =>
+      qr.start(
+        cfg,
+        scanCfg,
+        (decodedText) => {
+          if (doneRef.current) return;
+          const clean = decodedText.trim();
+          if (clean) {
+            doneRef.current = true;
+            try {
+              const video = document.querySelector(`#${id} video`) as HTMLVideoElement | null;
+              const track = (video?.srcObject as MediaStream | null)?.getVideoTracks()?.[0];
+              const devId = track?.getSettings?.()?.deviceId;
+              if (devId) localStorage.setItem(CAM_ID_KEY, devId);
+            } catch {}
+            qr.stop().catch(() => {}).finally(() => onDetected(clean));
+          }
+        },
+        () => {}
+      );
+
+    startWithConfig(cameraConfig)
+      .then(() => {
+        try {
+          const video = document.querySelector(`#${id} video`) as HTMLVideoElement | null;
+          const track = (video?.srcObject as MediaStream | null)?.getVideoTracks()?.[0];
+          const devId = track?.getSettings?.()?.deviceId;
+          if (devId) localStorage.setItem(CAM_ID_KEY, devId);
+          (track as any)?.applyConstraints?.({ advanced: [{ focusMode: 'continuous' }] }).catch(() => {});
+        } catch {}
+      })
+      .catch(() => {
+        if (savedCamId) {
+          localStorage.removeItem(CAM_ID_KEY);
+          return startWithConfig({ facingMode: 'environment' });
+        }
+        setError(
+          "Kameraga ruxsat berilmadi. Doimiy ruxsat uchun brauzer manzil qatoridan Kamera -> Ruxsat berish (Allow) ni tanlang yoki pastdan rasm yuklang."
+        );
+      })
+      .catch((e) => {
+        setError("Kamerani ochib bo'lmadi: " + String(e));
+      });
 
     return () => {
       if (scannerRef.current?.isScanning) {

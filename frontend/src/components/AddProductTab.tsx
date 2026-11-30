@@ -1,10 +1,11 @@
 import { useEffect, useRef, useState } from 'react';
-import { Camera, Check, Loader2, Plus, Search } from 'lucide-react';
+import { Camera, Loader2, Plus, Search, Trash2, UploadCloud } from 'lucide-react';
 import { apiFetch, fmt } from '../api';
 import type { MetaData, Product } from '../api';
+import { Badge } from './ui/badge';
 import { Button } from './ui/button';
 import { Card, CardContent } from './ui/card';
-import { Input, Select } from './ui/input';
+import { Input } from './ui/input';
 import { SearchSelect } from './ui/search-select';
 import BarcodeScannerModal from './BarcodeScannerModal';
 
@@ -12,100 +13,237 @@ interface Props {
   meta: MetaData;
 }
 
+interface QueuedProduct {
+  is_new: boolean;
+  matched_id: string;
+  ai_name: string;
+  barcode: string;
+  plu: string;
+  quantity: number;
+  unit_id: string;
+  unit_label: string;
+  purchase_price: number;
+  selling_price: number;
+  category_id: string;
+  category_name: string;
+}
+
+const QUEUE_KEY = 'shukrona_add_queue';
+
 export default function AddProductTab({ meta }: Props) {
   const [isNew, setIsNew] = useState(true);
   const [searchQ, setSearchQ] = useState('');
+  const [searching, setSearching] = useState(false);
   const [matches, setMatches] = useState<Product[]>([]);
   const [selectedExisting, setSelectedExisting] = useState<Product | null>(null);
 
   const [name, setName] = useState('');
-  const [unitId, setUnitId] = useState(meta.units[0]?.id || '');
+  const [unitId, setUnitId] = useState(''); // Required: empty initially
   const [barcode, setBarcode] = useState('');
   const [plu, setPlu] = useState('');
   const [categoryId, setCategoryId] = useState('');
   const [qty, setQty] = useState('1');
-  const [cost, setCost] = useState('0');
-  const [sell, setSell] = useState('0');
+  const [cost, setCost] = useState('');
+  const [sell, setSell] = useState('');
+
   const [supplierId, setSupplierId] = useState('none');
+  const [queue, setQueue] = useState<QueuedProduct[]>(() => {
+    try {
+      return JSON.parse(localStorage.getItem(QUEUE_KEY) || '[]');
+    } catch {
+      return [];
+    }
+  });
 
   const [scanTarget, setScanTarget] = useState<'barcode' | 'search' | null>(null);
-  const [saving, setSaving] = useState(false);
+  const [uploading, setUploading] = useState(false);
   const [status, setStatus] = useState('');
   const [statusOk, setStatusOk] = useState(true);
-  const [addedHistory, setAddedHistory] = useState<string[]>([]);
   const nameInputRef = useRef<HTMLInputElement>(null);
+  const searchSeqRef = useRef(0);
 
-  async function findExisting(qOverride?: string) {
+  useEffect(() => {
+    localStorage.setItem(QUEUE_KEY, JSON.stringify(queue));
+  }, [queue]);
+
+  function selectProduct(p: Product) {
+    setSelectedExisting(p);
+    setCost(p.cost > 0 ? String(p.cost) : '');
+    setSell(p.sell > 0 ? String(p.sell) : '');
+  }
+
+  async function findExisting(qOverride?: string, isBarcodeScan = false) {
     const q = (qOverride ?? searchQ).trim();
     if (!q) {
       setMatches([]);
+      setSelectedExisting(null);
       return;
     }
-    const res = await apiFetch<{ items: Product[] }>(`/api/products/search?q=${encodeURIComponent(q)}`);
-    setMatches(res.items);
-    if (res.items.length === 1) setSelectedExisting(res.items[0]);
+    const seq = ++searchSeqRef.current;
+    setSearching(true);
+    try {
+      if (isBarcodeScan || (/^\d{4,}$/.test(q))) {
+        const byBc = await apiFetch<{ item: Product | null }>(`/api/products/by-barcode?code=${encodeURIComponent(q)}`);
+        if (seq !== searchSeqRef.current) return;
+        if (byBc.item) {
+          setMatches([byBc.item]);
+          selectProduct(byBc.item);
+          return;
+        }
+      }
+      const res = await apiFetch<{ items: Product[] }>(`/api/products/search?q=${encodeURIComponent(q)}`);
+      if (seq !== searchSeqRef.current) return;
+      setMatches(res.items);
+      if (res.items.length === 1) selectProduct(res.items[0]);
+      else setSelectedExisting(null);
+    } catch {
+      // Ignore transient typing search error
+    } finally {
+      if (seq === searchSeqRef.current) setSearching(false);
+    }
   }
 
   useEffect(() => {
     if (isNew) return;
     const q = searchQ.trim();
+    if (!q) {
+      searchSeqRef.current++;
+      setMatches([]);
+      setSelectedExisting(null);
+      return;
+    }
     if (q.length < 2) return;
-    const t = setTimeout(() => { findExisting(q); }, 350);
+    const t = setTimeout(() => { findExisting(q); }, 220);
     return () => clearTimeout(t);
   }, [searchQ, isNew]);
 
-  async function handleSave() {
+  function handleAddToQueue() {
     setStatus('');
-    if (isNew && !name.trim()) {
-      setStatusOk(false);
-      setStatus('Mahsulot nomini kiriting.');
-      return;
-    }
-    if (!isNew && !selectedExisting) {
-      setStatusOk(false);
-      setStatus('Mavjud mahsulotni tanlang.');
-      return;
-    }
-    setSaving(true);
-    try {
-      await apiFetch<{ ok: boolean; product_id: string }>('/api/products/create', {
-        method: 'POST',
-        body: JSON.stringify({
-          existing_product_id: isNew ? null : selectedExisting?.id,
-          name: name.trim(),
-          unit_id: unitId || meta.units[0]?.id || '',
+    const qtyNum = parseFloat(qty) || 0;
+    const costNum = parseFloat(cost) || 0;
+    const sellNum = parseFloat(sell) || 0;
+
+    if (isNew) {
+      if (!name.trim()) {
+        setStatusOk(false);
+        setStatus('Mahsulot nomini kiriting.');
+        return;
+      }
+      if (!unitId) {
+        setStatusOk(false);
+        setStatus("O'lchov birligini tanlang (majburiy).");
+        return;
+      }
+      const unitObj = meta.units.find((u) => u.id === unitId);
+      const catObj = meta.categories.find((c) => c.id === categoryId);
+      setQueue((prev) => [
+        ...prev,
+        {
+          is_new: true,
+          matched_id: '',
+          ai_name: name.trim(),
           barcode: barcode.trim(),
           plu: plu.trim(),
-          category_id: categoryId || null,
-          quantity: parseFloat(qty) || 0,
-          purchase_price: parseFloat(cost) || 0,
-          selling_price: parseFloat(sell) || 0,
-          supplier_id: supplierId === 'none' ? '' : supplierId,
-        }),
-      });
-      const savedLabel = isNew ? name.trim() : (selectedExisting?.name || '');
+          quantity: qtyNum,
+          unit_id: unitId,
+          unit_label: unitObj?.short_name || unitObj?.name || 'dona',
+          purchase_price: costNum,
+          selling_price: sellNum,
+          category_id: categoryId,
+          category_name: catObj?.name || '',
+        },
+      ]);
       setStatusOk(true);
-      setStatus(`Saqlandi: ${savedLabel} (yangi shablon tayyor)`);
-      setAddedHistory((prev) => [`${savedLabel} (+${parseFloat(qty) || 0})`, ...prev].slice(0, 5));
+      setStatus(`Ro'yxatga qo'shildi: ${name.trim()}`);
       setName('');
+      setUnitId('');
       setBarcode('');
       setPlu('');
       setQty('1');
-      setCost('0');
-      setSell('0');
+      setCost('');
+      setSell('');
+      setTimeout(() => nameInputRef.current?.focus(), 50);
+    } else {
+      if (!selectedExisting) {
+        setStatusOk(false);
+        setStatus('Mavjud mahsulotni qidirib tanlang.');
+        return;
+      }
+      if (qtyNum <= 0) {
+        setStatusOk(false);
+        setStatus('Miqdorni kiriting.');
+        return;
+      }
+      setQueue((prev) => [
+        ...prev,
+        {
+          is_new: false,
+          matched_id: selectedExisting.id,
+          ai_name: selectedExisting.name,
+          barcode: selectedExisting.barcode,
+          plu: selectedExisting.plu,
+          quantity: qtyNum,
+          unit_id: '',
+          unit_label: selectedExisting.unit,
+          purchase_price: costNum,
+          selling_price: sellNum,
+          category_id: selectedExisting.category_id,
+          category_name: selectedExisting.category_name,
+        },
+      ]);
+      setStatusOk(true);
+      setStatus(`Ro'yxatga qo'shildi: ${selectedExisting.name} (+${qtyNum})`);
       setSearchQ('');
       setMatches([]);
       setSelectedExisting(null);
-      setTimeout(() => nameInputRef.current?.focus(), 50);
+      setQty('1');
+      setCost('');
+      setSell('');
+    }
+  }
+
+  async function uploadAllToBito() {
+    if (!queue.length) return;
+    setUploading(true);
+    setStatus('');
+    try {
+      const res = await apiFetch<{ new_ok: string[]; new_fail: string[]; count: number }>('/api/invoice/submit', {
+        method: 'POST',
+        body: JSON.stringify({
+          items: queue.map((q) => ({
+            is_new: q.is_new,
+            skip: false,
+            matched_id: q.matched_id,
+            ai_name: q.ai_name,
+            barcode: q.barcode,
+            plu: q.plu,
+            quantity: q.quantity,
+            unit_id: q.unit_id || meta.units[0]?.id || '',
+            is_weight: q.unit_label.toLowerCase() === 'kg',
+            purchase_price: q.purchase_price,
+            selling_price: q.selling_price,
+            category_id: q.category_id,
+          })),
+          supplier_id: supplierId === 'none' ? '' : supplierId,
+          discount: 0,
+        }),
+      });
+      setStatusOk(res.new_fail.length === 0);
+      setStatus(
+        `Bitoga yuklandi: ${queue.length} ta mahsulot.` +
+        (res.new_fail.length ? ` Xato: ${res.new_fail.join(', ')}` : '')
+      );
+      setQueue([]);
     } catch (e: any) {
       setStatusOk(false);
       setStatus(e.message);
     } finally {
-      setSaving(false);
+      setUploading(false);
     }
   }
 
   const costNum = parseFloat(cost) || 0;
+  const totalQueueSum = queue.reduce((s, it) => s + it.quantity * it.purchase_price, 0);
 
   return (
     <div className="flex flex-col gap-3">
@@ -134,37 +272,53 @@ export default function AddProductTab({ meta }: Props) {
         <CardContent className="p-4 flex flex-col gap-3">
           {!isNew ? (
             <div className="flex flex-col gap-2">
-              <label className="text-xs font-medium text-zinc-500">Ombordan mahsulot qidirish</label>
+              <label className="text-xs font-medium text-zinc-500">Mahsulot nomi yoki shtrix-kod</label>
               <div className="flex gap-2">
                 <Input
-                  placeholder="Nom yoki shtrix-kod..."
+                  placeholder="Yozing yoki skanerlang..."
                   value={searchQ}
                   onChange={(e) => setSearchQ(e.target.value)}
                   onKeyDown={(e) => e.key === 'Enter' && findExisting()}
                 />
-                <Button variant="outline" size="icon" onClick={() => setScanTarget('search')}>
+                <Button variant="outline" size="icon" onClick={() => setScanTarget('search')} title="Kamera skaneri">
                   <Camera className="h-4 w-4" />
                 </Button>
-                <Button size="icon" onClick={() => findExisting()}>
-                  <Search className="h-4 w-4" />
-                </Button>
               </div>
-              {matches.length > 0 && (
-                <Select
-                  value={selectedExisting?.id || ''}
-                  onChange={(e) => setSelectedExisting(matches.find((m) => m.id === e.target.value) || null)}
-                >
-                  <option value="">Tanlang...</option>
-                  {matches.map((m) => (
-                    <option key={m.id} value={m.id}>{m.name} (qoldiq: {m.stock} {m.unit})</option>
+              {searching && <span className="text-xs text-zinc-400">Qidirilmoqda...</span>}
+              {!searching && matches.length > 0 && !selectedExisting && (
+                <div className="flex flex-col gap-1 max-h-40 overflow-y-auto border border-zinc-200 rounded-lg p-1 bg-zinc-50">
+                  {matches.slice(0, 6).map((m) => (
+                    <button
+                      key={m.id}
+                      type="button"
+                      onClick={() => selectProduct(m)}
+                      className="text-left rounded-md px-2.5 py-2 text-xs bg-white border border-zinc-200 hover:bg-zinc-100 cursor-pointer flex items-center justify-between gap-2"
+                    >
+                      <span className="font-medium text-zinc-900 truncate">{m.name}</span>
+                      <span className="text-zinc-500 shrink-0">{m.stock} {m.unit}</span>
+                    </button>
                   ))}
-                </Select>
+                </div>
+              )}
+              {selectedExisting && (
+                <div className="rounded-lg border border-emerald-200 bg-emerald-50/50 p-2.5 flex items-center justify-between gap-2 text-xs">
+                  <div>
+                    <div className="font-semibold text-zinc-900">{selectedExisting.name}</div>
+                    <div className="text-zinc-600">
+                      Qoldiq: {selectedExisting.stock} {selectedExisting.unit}
+                      {selectedExisting.barcode ? ` • ${selectedExisting.barcode}` : ''}
+                    </div>
+                  </div>
+                  <Button variant="ghost" size="sm" onClick={() => setSelectedExisting(null)}>
+                    Almashtirish
+                  </Button>
+                </div>
               )}
             </div>
           ) : (
             <>
               <div>
-                <label className="text-xs font-medium text-zinc-500 mb-1 block">Mahsulot nomi</label>
+                <label className="text-xs font-medium text-zinc-500 mb-1 block">Mahsulot nomi *</label>
                 <Input
                   ref={nameInputRef}
                   placeholder="Masalan: Andalus kolbasa 1kg"
@@ -178,10 +332,11 @@ export default function AddProductTab({ meta }: Props) {
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
                 <div>
-                  <label className="text-xs font-medium text-zinc-500 mb-1 block">O'lchov birligi</label>
+                  <label className="text-xs font-medium text-zinc-500 mb-1 block">O'lchov birligi *</label>
                   <SearchSelect
                     value={unitId}
                     onChange={setUnitId}
+                    placeholder="O'lchov birligini tanlang *"
                     options={meta.units.map((u) => ({ value: u.id, label: u.name }))}
                     searchPlaceholder="Birlik qidirish..."
                   />
@@ -220,15 +375,15 @@ export default function AddProductTab({ meta }: Props) {
           <div className="grid grid-cols-3 gap-2">
             <div>
               <label className="text-xs font-medium text-zinc-500 mb-1 block">Miqdor</label>
-              <Input type="number" value={qty} onChange={(e) => setQty(e.target.value)} />
+              <Input type="number" placeholder="1" value={qty} onChange={(e) => setQty(e.target.value)} />
             </div>
             <div>
               <label className="text-xs font-medium text-zinc-500 mb-1 block">Kelish</label>
-              <Input type="number" value={cost} onChange={(e) => setCost(e.target.value)} />
+              <Input type="number" placeholder="0" value={cost} onChange={(e) => setCost(e.target.value)} />
             </div>
             <div>
               <label className="text-xs font-medium text-zinc-500 mb-1 block">Sotish</label>
-              <Input type="number" value={sell} onChange={(e) => setSell(e.target.value)} />
+              <Input type="number" placeholder="0" value={sell} onChange={(e) => setSell(e.target.value)} />
             </div>
           </div>
 
@@ -245,45 +400,91 @@ export default function AddProductTab({ meta }: Props) {
             </div>
           )}
 
-          <div>
-            <label className="text-xs font-medium text-zinc-500 mb-1 block">Taminotchi (ixtiyoriy)</label>
-            <SearchSelect
-              value={supplierId}
-              onChange={setSupplierId}
-              placement="top"
-              emptyOption={{ value: 'none', label: 'Taminotchisiz' }}
-              options={meta.suppliers.map((s) => ({ value: s.id, label: s.name }))}
-              searchPlaceholder="Taminotchi qidirish..."
-            />
-          </div>
-
-          <Button onClick={handleSave} disabled={saving} className="w-full">
-            {saving ? <Loader2 className="h-4 w-4 animate-spin" /> : <Check className="h-4 w-4" />}
-            <span>{saving ? 'Saqlanmoqda...' : 'Saqlash'}</span>
+          <Button onClick={handleAddToQueue} variant="secondary" className="w-full">
+            <Plus className="h-4 w-4" />
+            <span>Ro'yxatga saqlash</span>
           </Button>
 
           {status && (
             <p className={`text-xs font-medium ${statusOk ? 'text-emerald-700' : 'text-red-600'}`}>{status}</p>
           )}
-          {addedHistory.length > 0 && (
-            <div className="pt-2 border-t border-zinc-100 text-xs text-zinc-500 flex flex-col gap-1">
-              <span className="font-medium text-zinc-600">Oxirgi qo'shilganlar:</span>
-              {addedHistory.map((item, i) => (
-                <span key={i}>• {item}</span>
-              ))}
-            </div>
-          )}
         </CardContent>
       </Card>
+
+      {/* Queued batch ready to upload */}
+      {queue.length > 0 && (
+        <Card>
+          <CardContent className="p-4 flex flex-col gap-3">
+            <div className="flex items-center justify-between">
+              <div className="text-sm font-semibold">Yuklashga tayyor ({queue.length} ta)</div>
+              <Button variant="ghost" size="sm" onClick={() => setQueue([])}>Tozalash</Button>
+            </div>
+
+            <div className="flex flex-col gap-2">
+              {queue.map((it, idx) => (
+                <div
+                  key={idx}
+                  className="rounded-lg border border-zinc-200 bg-zinc-50 p-2.5 flex items-center justify-between gap-2 text-xs"
+                >
+                  <div className="min-w-0">
+                    <div className="flex items-center gap-1.5 flex-wrap">
+                      <span className="font-semibold text-zinc-900 truncate">{it.ai_name}</span>
+                      <Badge variant={it.is_new ? 'outline' : 'success'}>
+                        {it.is_new ? 'Yangi' : 'Mavjud'}
+                      </Badge>
+                    </div>
+                    <div className="text-zinc-600 mt-0.5">
+                      {it.quantity} {it.unit_label}
+                      {it.purchase_price > 0 ? ` • Kelish: ${fmt(it.purchase_price)}` : ''}
+                      {it.selling_price > 0 ? ` • Sotish: ${fmt(it.selling_price)}` : ''}
+                      {it.barcode ? ` • ${it.barcode}` : ''}
+                    </div>
+                  </div>
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    onClick={() => setQueue((prev) => prev.filter((_, i) => i !== idx))}
+                  >
+                    <Trash2 className="h-3.5 w-3.5 text-red-500" />
+                  </Button>
+                </div>
+              ))}
+            </div>
+
+            <div>
+              <label className="text-xs font-medium text-zinc-500 mb-1 block">Taminotchi (ixtiyoriy)</label>
+              <SearchSelect
+                value={supplierId}
+                onChange={setSupplierId}
+                placement="top"
+                emptyOption={{ value: 'none', label: 'Taminotchisiz' }}
+                options={meta.suppliers.map((s) => ({ value: s.id, label: s.name }))}
+                searchPlaceholder="Taminotchi qidirish..."
+              />
+            </div>
+
+            <div className="flex items-center justify-between pt-1">
+              <div className="text-xs text-zinc-500">
+                Jami: <b className="text-zinc-900 text-sm">{fmt(totalQueueSum)} so'm</b>
+              </div>
+              <Button onClick={uploadAllToBito} disabled={uploading}>
+                {uploading ? <Loader2 className="h-4 w-4 animate-spin" /> : <UploadCloud className="h-4 w-4" />}
+                <span>{uploading ? 'Yuklanmoqda...' : `Bitoga yuklash (${queue.length})`}</span>
+              </Button>
+            </div>
+          </CardContent>
+        </Card>
+      )}
 
       {scanTarget && (
         <BarcodeScannerModal
           onClose={() => setScanTarget(null)}
           onDetected={(code) => {
-            if (scanTarget === 'barcode') setBarcode(code);
-            else {
+            if (scanTarget === 'barcode') {
+              setBarcode(code);
+            } else {
               setSearchQ(code);
-              findExisting(code);
+              findExisting(code, true);
             }
             setScanTarget(null);
           }}

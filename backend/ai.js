@@ -1,6 +1,6 @@
 import { GoogleGenAI } from '@google/genai';
 
-const AI_MODELS = [
+export const AI_MODELS = [
   'gemini-3.5-flash-lite',
   'gemini-3.8-flash',
   'gemini-3.7-flash',
@@ -119,8 +119,9 @@ FAQAT quyidagi JSONlardan birini qaytaring:
 3) Qoldiq/narx so'rash: {"action": "check_stock", "query": "..."}
 4) Omborga qo'shish ("non 1 ta qosh", "nonga 1 ta qosh taminotchi novvoy", "retro chupa chups 15 dona keldi 2200 dan sotish 3000 ichimliklar"): {"action": "add_stock", "product_query": "...", "supplier_query": "", "category_query": "", "quantity": 10, "purchase_price": null, "selling_price": null}
 5) Mahsulot nomini o'zgartirish: {"action": "rename_product", "product_query": "...", "new_name": "..."}
-6) PLU o'zgartirish: {"action": "update_plu", "product_query": "...", "new_plu": "..."}
-7) Bo'sh PLU topib biriktirish: {"action": "assign_free_plu", "product_query": "...", "min_plu": 300, "max_plu": 400}
+6) Aniq raqam bilan PLU o'zgartirish ("olma plu sini 318 qil", "shunga plu 450 qoy"): {"action": "update_plu", "product_query": "...", "new_plu": "318"}
+7) Barcha PLU larni tekshirib bo'sh PLU topib tavsiya qilish va biriktirish ("olma ga plu qoyib ber", "shunga bosh plu tavsiya qil", "avakadoga 300 400 orasida bosh plu qoy"): {"action": "assign_free_plu", "product_query": "...", "min_plu": null, "max_plu": null}
+(Eslatma: agar oraliq aytilmagan bo'lsa min_plu va max_plu ni null yozing; oraliq aytilgan bo'lsa masalan 300 va 400 yozing.)
 8) Taminotchi nomini o'zgartirish: {"action": "rename_supplier", "supplier_query": "...", "new_name": "..."}
 9) Kategoriya bo'yicha filtrlash: {"action": "filter_category", "query": "..."}
 10) Taminotchi bo'yicha filtrlash: {"action": "filter_supplier", "query": "..."}

@@ -436,10 +436,10 @@ app.post('/api/invoice/submit', requireAuth, async (req, res) => {
           continue;
         }
       }
-      if (pid) {
+      if (pid && Number(it.quantity) > 0) {
         supplyItems.push({
           product_id: pid,
-          amount: it.quantity,
+          amount: Number(it.quantity),
           cost: it.purchase_price,
           selling_price: it.selling_price || 0,
         });
@@ -614,23 +614,36 @@ app.post('/api/chat', requireAuth, async (req, res) => {
       bito.invalidateProductsCache();
       const all = await bito.getAllProductsCached();
       const usedMap = new Map();
+      let maxUsed = 0;
       for (const p of all) {
         const pl = bito.extractPlu(p);
-        if (/^\d+$/.test(pl)) usedMap.set(Number(pl), p.name || '');
+        if (/^\d+$/.test(pl)) {
+          const num = Number(pl);
+          usedMap.set(num, p.name || '');
+          if (num > maxUsed) maxUsed = num;
+        }
       }
       let newPlu = String(intent.new_plu || '').trim();
-      let warn = '';
+      let note = '';
       if (action === 'assign_free_plu') {
-        const lo = Number(intent.min_plu || 1), hi = intent.max_plu != null ? Number(intent.max_plu) : lo + 5000;
-        let free = null;
-        for (let n = Math.min(lo, hi); n <= Math.max(lo, hi); n++) if (!usedMap.has(n)) { free = n; break; }
-        if (free === null) return res.json({ reply: `${lo}-${hi} oralig'ida bo'sh PLU yo'q.` });
-        newPlu = String(free);
+        const hasRange = intent.min_plu !== null && intent.min_plu !== undefined;
+        const lo = hasRange ? Number(intent.min_plu) : 1;
+        const hi = intent.max_plu != null ? Number(intent.max_plu) : Math.max(lo + 5000, maxUsed + 50);
+        const freeList = [];
+        for (let n = Math.min(lo, hi); n <= Math.max(lo, hi); n++) {
+          if (!usedMap.has(n)) {
+            freeList.push(n);
+            if (freeList.length >= 5) break;
+          }
+        }
+        if (!freeList.length) return res.json({ reply: `${lo}-${hi} oralig'ida bo'sh PLU yo'q.` });
+        newPlu = String(freeList[0]);
+        note = `\nTahlil: ${usedMap.size} ta PLU band. Bo'sh PLU lar: ${freeList.join(', ')}\nTavsiya: ${newPlu}`;
       } else if (/^\d+$/.test(newPlu) && usedMap.has(Number(newPlu))) {
-        warn = `\nDiqqat: ${newPlu} PLU hozir "${usedMap.get(Number(newPlu))}" da band!`;
+        note = `\nDiqqat: ${newPlu} PLU hozir "${usedMap.get(Number(newPlu))}" da band!`;
       }
       pendingChat.set(cid, { action: 'update_plu', id: found._id || found.id, newPlu });
-      return res.json({ reply: 'Tasdiqlang:', confirm: { id: cid, title: 'PLU biriktirish', details: `${found.name}\nYangi PLU: ${newPlu}${warn}` } });
+      return res.json({ reply: 'Tasdiqlang:', confirm: { id: cid, title: 'PLU biriktirish', details: `${found.name}\nYangi PLU: ${newPlu}${note}` } });
     }
 
     if (action === 'move_category') {
