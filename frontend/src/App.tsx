@@ -49,6 +49,7 @@ export default function App() {
   const touchStartX = useRef<number | null>(null);
   const pullDistRef = useRef(0);
   const lastScrolledAtRef = useRef(0);
+  const lastMetaAtRef = useRef(0);
   const mainRef = useRef<HTMLElement>(null);
 
   function markAllRead() {
@@ -68,7 +69,7 @@ export default function App() {
       const res = await apiFetch<{ authenticated: boolean }>('/api/auth/check');
       setAuthed(res.authenticated);
       if (res.authenticated) {
-        loadMeta();
+        loadMeta(true);
         syncCatalog(false);
       }
     } catch {
@@ -76,14 +77,23 @@ export default function App() {
     }
   }
 
-  async function loadMeta() {
+  async function loadMeta(force = false) {
     try {
-      const m = await apiFetch<MetaData>('/api/meta');
+      const m = await apiFetch<MetaData>(`/api/meta${force ? '?force=1' : ''}`);
+      lastMetaAtRef.current = Date.now();
       setMeta(m);
     } catch (e: any) {
       if (e.message === 'AUTH_REQUIRED') setAuthed(false);
     }
   }
+
+  useEffect(() => {
+    if (!authed) return;
+    if (Date.now() - lastMetaAtRef.current > 20_000) {
+      loadMeta(true);
+    }
+    syncCatalog(false);
+  }, [tab, authed]);
 
   useEffect(() => {
     document.documentElement.classList.toggle('dark', dark);
@@ -385,11 +395,11 @@ export default function App() {
           </Card>
         ) : (
           <>
-            {tab === 'warehouse' && <WarehouseTab meta={meta} onRefreshMeta={loadMeta} />}
-            {tab === 'invoice' && <InvoiceTab meta={meta} />}
-            {tab === 'add' && <AddProductTab meta={meta} />}
-            {tab === 'dashboard' && <DashboardTab meta={meta} onRefreshMeta={loadMeta} />}
-            {tab === 'chat' && <ChatbotTab meta={meta} onOpenDashboard={() => setTab('dashboard')} />}
+            {tab === 'warehouse' && <WarehouseTab meta={meta} onRefreshMeta={() => loadMeta(true)} />}
+            {tab === 'invoice' && <InvoiceTab meta={meta} onRefreshMeta={() => loadMeta(true)} />}
+            {tab === 'add' && <AddProductTab meta={meta} onRefreshMeta={() => loadMeta(true)} />}
+            {tab === 'dashboard' && <DashboardTab meta={meta} onRefreshMeta={() => loadMeta(true)} />}
+            {tab === 'chat' && <ChatbotTab meta={meta} onOpenDashboard={() => setTab('dashboard')} onRefreshMeta={() => loadMeta(true)} />}
           </>
         )}
       </main>

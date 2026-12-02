@@ -42,11 +42,11 @@ function requireAuth(req, res, next) {
   next();
 }
 
-async function getMaps() {
+async function getMaps(force = false) {
   const [whNames, cats, sups, units] = await Promise.all([
     bito.getWarehousesMap(),
-    bito.getCategories(),
-    bito.getSuppliers(),
+    bito.getCategories(force),
+    bito.getSuppliers('', force),
     bito.getUnits(),
   ]);
   const catMap = Object.fromEntries(cats.map((c) => [c._id || c.id, c.name || '']));
@@ -145,9 +145,10 @@ app.get('/api/auth/check', (req, res) => {
 });
 
 // ── Meta ──
-app.get('/api/meta', requireAuth, async (_req, res) => {
+app.get('/api/meta', requireAuth, async (req, res) => {
   try {
-    const { whNames, cats, sups, units } = await getMaps();
+    const force = req.query.force === '1';
+    const { whNames, cats, sups, units } = await getMaps(force);
     res.json({
       org_id: bito.ORG_ID,
       warehouse_id: bito.WAREHOUSE_ID,
@@ -1217,19 +1218,19 @@ app.post('/api/chat/confirm', requireAuth, async (req, res) => {
       }
       for (const pid of p.ids) await bito.updateProduct(pid, { newCategoryId: cid });
       const updated_products = await buildUpdatedProducts(p.ids);
-      return res.json({ ok: true, reply: `${p.ids.length} ta mahsulot "${p.catName}" kategoriyasiga o'tkazildi.`, updated_products, catalog_version: bito.getCatalogVersion() });
+      return res.json({ ok: true, reply: `${p.ids.length} ta mahsulot "${p.catName}" kategoriyasiga o'tkazildi.`, updated_products, meta_updated: Boolean(p.createCat), catalog_version: bito.getCatalogVersion() });
     }
     if (p.action === 'create_supplier') {
       await bito.createSupplier(p.name, p.phone);
-      return res.json({ ok: true, reply: `Taminotchi yaratildi: ${p.name}` });
+      return res.json({ ok: true, reply: `Taminotchi yaratildi: ${p.name}`, meta_updated: true });
     }
     if (p.action === 'create_category') {
       await bito.createCategory(p.name);
-      return res.json({ ok: true, reply: `Kategoriya yaratildi: ${p.name}` });
+      return res.json({ ok: true, reply: `Kategoriya yaratildi: ${p.name}`, meta_updated: true });
     }
     if (p.action === 'rename_supplier') {
       await bito.updateSupplierName(p.id, p.newName);
-      return res.json({ ok: true, reply: `Taminotchi nomi o'zgartirildi: ${p.newName}` });
+      return res.json({ ok: true, reply: `Taminotchi nomi o'zgartirildi: ${p.newName}`, meta_updated: true });
     }
     if (p.action === 'update_price') {
       await bito.updateProduct(p.id, { newCost: p.newCost, newSell: p.newSell });

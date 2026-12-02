@@ -34,6 +34,7 @@ import { SearchSelect } from './ui/search-select';
 interface Props {
   meta: MetaData;
   onOpenDashboard?: () => void;
+  onRefreshMeta?: () => void;
 }
 
 interface ChatSession {
@@ -92,7 +93,7 @@ function formatArchiveTime(ts: number): string {
   return `${pad(d.getDate())}.${pad(d.getMonth() + 1)} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
 }
 
-export default function ChatbotTab({ meta, onOpenDashboard }: Props) {
+export default function ChatbotTab({ meta, onOpenDashboard, onRefreshMeta }: Props) {
   const [sessions, setSessions] = useState<ChatSession[]>(loadSessions);
   const [activeId, setActiveId] = useState<string>(() => {
     const storedId = localStorage.getItem(ACTIVE_CHAT_KEY) || '';
@@ -228,6 +229,7 @@ export default function ChatbotTab({ meta, onOpenDashboard }: Props) {
         reply: string;
         updated_products?: Product[];
         deleted_id?: string;
+        meta_updated?: boolean;
         catalog_version?: string;
       }>('/api/chat/confirm', {
         method: 'POST',
@@ -248,6 +250,7 @@ export default function ChatbotTab({ meta, onOpenDashboard }: Props) {
         else toast.success('Bajarildi', res.reply);
         if (res.updated_products?.length) mergeCatalogProducts(res.updated_products, res.catalog_version);
         if (res.deleted_id) removeCatalogProduct(res.deleted_id, res.catalog_version);
+        if (res.meta_updated) onRefreshMeta?.();
         syncCatalog(false);
       } else {
         toast.info('Bekor qilindi');

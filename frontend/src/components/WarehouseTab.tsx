@@ -287,7 +287,10 @@ export default function WarehouseTab({ meta, onRefreshMeta }: Props) {
                 </span>
                 <button
                   type="button"
-                  onClick={() => syncCatalog(true)}
+                  onClick={() => {
+                    onRefreshMeta();
+                    syncCatalog(true);
+                  }}
                   disabled={catStatus.syncing}
                   className="inline-flex items-center gap-1 hover:text-zinc-900 dark:hover:text-zinc-100 cursor-pointer disabled:opacity-50"
                 >

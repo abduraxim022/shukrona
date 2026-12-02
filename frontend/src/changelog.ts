@@ -10,9 +10,19 @@ export const BUILD_COMMIT = typeof __APP_COMMIT__ === 'string' && __APP_COMMIT__
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    id: '2026-12-02-2248',
+    version: 'v1.20',
+    commit: BUILD_COMMIT,
+    datetime: '2026-12-02 22:48',
+    items: [
+      'Bito.uz da yoki AI Chat da yangi taminotchi, kategoriya va mahsulot qo\'shilganda kesh muddati qisqartirildi (60 soniya) va bo\'limlar almashganda hamda "Yangilash" tugmasi bilan darhol ko\'rinadigan qilindi',
+      'Qo\'shish va Nakladnoy bo\'limlaridagi Taminotchi tanlash yoniga tezkor "Yangilash" tugmasi qo\'shildi',
+    ],
+  },
+  {
     id: '2026-12-02-2242',
     version: 'v1.19',
-    commit: BUILD_COMMIT,
+    commit: 'e438f01',
     datetime: '2026-12-02 22:42',
     items: [
       'Tahlil -> Muammoli tovarlar ro\'yxatida har bir mahsulotga qalam (Tahrirlash) tugmasi qo\'shildi — shu yerdan turib Kelish va Sotish narxlarini darhol to\'g\'irlash mumkin',

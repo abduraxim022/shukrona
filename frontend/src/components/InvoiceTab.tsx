@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { AlertTriangle, Camera, CheckCircle2, FileImage, Search, Trash2, Upload, X } from 'lucide-react';
+import { AlertTriangle, Camera, CheckCircle2, FileImage, RefreshCw, Search, Trash2, Upload, X } from 'lucide-react';
 import { apiFetch, fmt } from '../api';
 import type { InvoiceItem, MetaData, Product } from '../api';
 import {
@@ -19,9 +19,10 @@ import BarcodeScannerModal from './BarcodeScannerModal';
 
 interface Props {
   meta: MetaData;
+  onRefreshMeta?: () => Promise<void> | void;
 }
 
-export default function InvoiceTab({ meta }: Props) {
+export default function InvoiceTab({ meta, onRefreshMeta }: Props) {
   const [items, setItems] = useState<InvoiceItem[]>([]);
   const [suggestedSups, setSuggestedSups] = useState<{ id: string; name: string }[]>([]);
   const [supplierId, setSupplierId] = useState<string>('none');
@@ -318,9 +319,24 @@ export default function InvoiceTab({ meta }: Props) {
           <Card>
             <CardContent className="p-3.5 grid grid-cols-1 sm:grid-cols-3 gap-3">
               <div ref={supCardRef} className="sm:col-span-2">
-                <label className="text-xs font-medium text-zinc-500 mb-1 block">
-                  Taminotchi {supHint ? `(Fakturada: ${supHint})` : ''}
-                </label>
+                <div className="flex items-center justify-between gap-2 mb-1">
+                  <label className="text-xs font-medium text-zinc-500 block">
+                    Taminotchi {supHint ? `(Fakturada: ${supHint})` : ''}
+                  </label>
+                  {onRefreshMeta && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        onRefreshMeta();
+                        toast.info('Taminotchilar yangilandi');
+                      }}
+                      className="inline-flex items-center gap-1 text-[11px] text-zinc-500 hover:text-zinc-900 dark:hover:text-zinc-100 cursor-pointer"
+                    >
+                      <RefreshCw className="h-3 w-3" />
+                      <span>Yangilash</span>
+                    </button>
+                  )}
+                </div>
                 <SearchSelect
                   value={supplierId}
                   onChange={setSupplierId}

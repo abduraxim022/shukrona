@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { AlertTriangle, Camera, Loader2, Pencil, Plus, Search, Sparkles, Trash2, UploadCloud, X } from 'lucide-react';
+import { AlertTriangle, Camera, Loader2, Pencil, Plus, RefreshCw, Search, Sparkles, Trash2, UploadCloud, X } from 'lucide-react';
 import { apiFetch, fmt } from '../api';
 import type { MetaData, Product } from '../api';
 import { toast } from '../toast';
@@ -25,6 +25,7 @@ import BarcodeScannerModal from './BarcodeScannerModal';
 
 interface Props {
   meta: MetaData;
+  onRefreshMeta?: () => Promise<void> | void;
 }
 
 interface QueuedProduct {
@@ -68,7 +69,7 @@ function readDraft(): Partial<AddDraft> {
   }
 }
 
-export default function AddProductTab({ meta }: Props) {
+export default function AddProductTab({ meta, onRefreshMeta }: Props) {
   const initialDraft = useRef<Partial<AddDraft> | null>(null);
   if (initialDraft.current === null) initialDraft.current = readDraft();
   const d0 = initialDraft.current;
@@ -884,7 +885,22 @@ export default function AddProductTab({ meta }: Props) {
             </div>
 
             <div ref={supplierBoxRef} className="flex flex-col gap-1.5">
-              <label className="text-xs font-medium text-zinc-500 dark:text-zinc-400 block">Taminotchi (ixtiyoriy)</label>
+              <div className="flex items-center justify-between gap-2">
+                <label className="text-xs font-medium text-zinc-500 dark:text-zinc-400 block">Taminotchi (ixtiyoriy)</label>
+                {onRefreshMeta && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onRefreshMeta();
+                      toast.info('Taminotchilar yangilandi');
+                    }}
+                    className="inline-flex items-center gap-1 text-[11px] text-zinc-500 hover:text-zinc-900 dark:hover:text-zinc-100 cursor-pointer"
+                  >
+                    <RefreshCw className="h-3 w-3" />
+                    <span>Yangilash</span>
+                  </button>
+                )}
+              </div>
               {supplierCtx.suggested.length > 0 && (
                 <div className="flex flex-wrap items-center gap-1">
                   <span className="inline-flex items-center gap-1 text-[11px] text-zinc-500 dark:text-zinc-400 mr-0.5">

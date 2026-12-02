@@ -185,6 +185,7 @@ export async function deleteProduct(productId) {
 
 // ── Caches ──
 let categoriesCache = [];
+let categoriesCacheTs = 0;
 let suppliersCache = [];
 let suppliersCacheTs = 0;
 let unitsCache = [];
@@ -333,20 +334,22 @@ export function unitMap(units) {
   return map;
 }
 
-export async function getCategories() {
-  if (categoriesCache.length) return categoriesCache;
+export async function getCategories(forceRefresh = false) {
+  const now = Date.now();
+  if (!forceRefresh && categoriesCache.length && now - categoriesCacheTs < 60_000) return categoriesCache;
   const d = await bitoPost('/category/get-paging', { page: 1, limit: 200 });
   categoriesCache = d?.data?.data || [];
+  categoriesCacheTs = Date.now();
   return categoriesCache;
 }
 
-export async function getSuppliers(search = '') {
+export async function getSuppliers(search = '', forceRefresh = false) {
   if (search) {
     const d = await bitoPost('/supplier/get-paging', { page: 1, limit: 200, search });
     return d?.data?.data || [];
   }
   const now = Date.now();
-  if (suppliersCache.length && now - suppliersCacheTs < 300_000) return suppliersCache;
+  if (!forceRefresh && suppliersCache.length && now - suppliersCacheTs < 60_000) return suppliersCache;
   const all = [];
   let page = 1;
   while (true) {
@@ -1038,19 +1041,23 @@ export async function createSupplier(name, phone = '') {
   const body = { name: toLatin(name), type: 'natural', organization_ids: [ORG_ID] };
   if (phone) body.phone_number = phone.trim();
   const res = (await bitoPost('/supplier/create', body)).data || {};
+  suppliersCache = [];
   suppliersCacheTs = 0;
   return res;
 }
 
 export async function updateSupplierName(supplierId, newName) {
   const res = (await bitoPost('/supplier/update', { _id: supplierId, name: toLatin(newName) })).data || {};
+  suppliersCache = [];
   suppliersCacheTs = 0;
+  bumpCatalogVersion();
   return res;
 }
 
 export async function createCategory(name) {
   const res = (await bitoPost('/category/create', { name: toLatin(name), organization_ids: [ORG_ID] })).data || {};
   categoriesCache = [];
+  categoriesCacheTs = 0;
   return res;
 }
 
@@ -1162,6 +1169,14 @@ export async function createPurchase({ items, supplierId = '', note = '0709 mbt'
         const pid = it.product_id;
         const knownPrice = allPricesMap.get(pid) || { cost: 0, sell: 0 };
         await refreshProductById(pid).catch(() => null);
+        if (supplierId && supplierId !== 'none') {
+          const cp = productsById.get(pid);
+          if (cp) {
+            const curIds = Array.isArray(cp.supplier_ids) ? cp.supplier_ids : [];
+            if (!curIds.includes(supplierId)) cp.supplier_ids = [...curIds, supplierId];
+          }
+          purchaseSupplierCache.delete(pid);
+        }
         const afterPr = allPricesMap.get(pid) || { cost: 0, sell: 0 };
         allPricesMap.set(pid, {
           cost: knownPrice.cost > 0 ? knownPrice.cost : afterPr.cost,
