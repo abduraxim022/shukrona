@@ -167,6 +167,9 @@ export default function App() {
               />
               {pinErr && <p className="text-xs text-red-600 dark:text-red-400">{pinErr}</p>}
               <Button type="submit" className="w-full">Kirish</Button>
+              <p className="text-[11px] text-center text-zinc-400 dark:text-zinc-500">
+                {CHANGELOG[0]?.version} ({BUILD_COMMIT})
+              </p>
             </form>
           </CardContent>
         </Card>
@@ -427,9 +430,6 @@ export default function App() {
               <div className="flex items-center gap-2 text-sm font-semibold">
                 <Bell className="h-4 w-4 text-zinc-700 dark:text-zinc-300" />
                 <span>Yangilanishlar</span>
-                <span className="text-[11px] font-normal text-zinc-500 dark:text-zinc-400">
-                  ({CHANGELOG[0]?.version} • {BUILD_COMMIT})
-                </span>
               </div>
               <div className="flex items-center gap-1">
                 {unreadCount > 0 && (

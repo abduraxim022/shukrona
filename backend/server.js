@@ -9,7 +9,7 @@ import * as ai from './ai.js';
 const app = express();
 const upload = multer({ storage: multer.memoryStorage() });
 const PORT = Number(process.env.PORT || 3001);
-const WEB_PIN = (process.env.WEB_PIN || '0709').trim() || '0709';
+const WEB_PIN = (process.env.WEB_PIN || '0787').trim() || '0787';
 const SECRET = `${WEB_PIN}:${bito.BITO_API_KEY}`;
 const pendingChat = new Map();
 

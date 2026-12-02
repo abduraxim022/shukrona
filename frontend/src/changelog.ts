@@ -10,9 +10,19 @@ export const BUILD_COMMIT = typeof __APP_COMMIT__ === 'string' && __APP_COMMIT__
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    id: '2026-12-02-2226',
+    version: 'v1.18',
+    commit: BUILD_COMMIT,
+    datetime: '2026-12-02 22:26',
+    items: [
+      'Bildirishnoma sarlavhasidan ortiqcha versiya yozuvi olib tashlandi — versiya va commit kodi Kirish (Login) oynasiga chiqarildi',
+      'Tizimga kirish PIN kodi 0787 ga yangilandi',
+    ],
+  },
+  {
     id: '2026-12-02-2222',
     version: 'v1.17',
-    commit: BUILD_COMMIT,
+    commit: 'a27cfe5',
     datetime: '2026-12-02 22:22',
     items: [
       'Bildirishnomalarga har bir yangilanishning haqiqiy Git commit ID si (masalan 8b402d2) va aniq versiyasi qo\'shildi — joriy versiya va commit kodi bildirishnoma sarlavhasida avtomatik chiqadi',
