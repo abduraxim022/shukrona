@@ -54,7 +54,11 @@ async function getMaps() {
   return { whNames, cats, sups, units, catMap, supMap };
 }
 
-async function enrichProduct(it, whNames, catMap, supMap, withDetails = true) {
+async function enrichProduct(it, whNames, catMap, supMap, opts = true) {
+  const withDetails = typeof opts === 'boolean' ? opts : (opts.withDetails ?? true);
+  const needSupplier = typeof opts === 'boolean' ? true : (opts.needSupplier ?? true);
+  const needCostFallback = typeof opts === 'boolean' ? true : (opts.needCostFallback ?? true);
+
   const pid = it._id || it.id || '';
   const catId = it.category_id || it.category?._id || '';
   const catName = it.category?.name || catMap[catId] || 'Kategoriyasiz';
@@ -63,7 +67,7 @@ async function enrichProduct(it, whNames, catMap, supMap, withDetails = true) {
 
   let cost = 0, sell = 0;
   if (withDetails && pid) {
-    const det = await bito.getProductPricesAndSupplier(pid, supNames.length === 0);
+    const det = await bito.getProductPricesAndSupplier(pid, needSupplier && supNames.length === 0, needCostFallback);
     cost = det.cost;
     sell = det.sell;
     if (!supNames.length && det.extraSupplier) {
@@ -134,14 +138,26 @@ app.get('/api/products/search', requireAuth, async (req, res) => {
   try {
     const q = String(req.query.q || '').trim();
     if (!q) return res.json({ items: [] });
-    const { whNames, catMap, supMap } = await getMaps();
+    const [{ whNames, catMap, supMap }] = await Promise.all([
+      getMaps(),
+      bito.getAllProductsCached(),
+      bito.getAllPricesCached(),
+    ]);
     let items = [];
     if (/^\d+$/.test(q)) {
       const one = await bito.findByBarcode(q);
       if (one) items = [one];
     }
     if (!items.length) items = await bito.searchProducts(q, 24);
-    const enriched = await Promise.all(items.slice(0, 10).map((it) => enrichProduct(it, whNames, catMap, supMap, true)));
+    const enriched = await Promise.all(
+      items.slice(0, 12).map((it, idx) =>
+        enrichProduct(it, whNames, catMap, supMap, {
+          withDetails: true,
+          needSupplier: false,
+          needCostFallback: idx < 4,
+        })
+      )
+    );
     res.json({ items: enriched });
   } catch (e) {
     res.status(500).json({ detail: e.message });
@@ -151,10 +167,13 @@ app.get('/api/products/search', requireAuth, async (req, res) => {
 app.get('/api/products/by-barcode', requireAuth, async (req, res) => {
   try {
     const code = String(req.query.code || '').trim();
-    const it = await bito.findByBarcode(code);
+    const [{ whNames, catMap, supMap }, it] = await Promise.all([
+      getMaps(),
+      bito.findByBarcode(code),
+      bito.getAllPricesCached(),
+    ]);
     if (!it) return res.json({ item: null });
-    const { whNames, catMap, supMap } = await getMaps();
-    res.json({ item: await enrichProduct(it, whNames, catMap, supMap, true) });
+    res.json({ item: await enrichProduct(it, whNames, catMap, supMap, { withDetails: true, needSupplier: true, needCostFallback: true }) });
   } catch (e) {
     res.status(500).json({ detail: e.message });
   }
@@ -163,10 +182,19 @@ app.get('/api/products/by-barcode', requireAuth, async (req, res) => {
 app.get('/api/products/by-category', requireAuth, async (req, res) => {
   try {
     const cid = String(req.query.category_id || '');
-    const { whNames, catMap, supMap } = await getMaps();
-    const items = await bito.getProductsByCategory(cid, 200);
+    const [{ whNames, catMap, supMap }, items] = await Promise.all([
+      getMaps(),
+      bito.getProductsByCategory(cid, 200),
+      bito.getAllPricesCached(),
+    ]);
     const enriched = await Promise.all(
-      items.map((it, idx) => enrichProduct(it, whNames, catMap, supMap, idx < 25))
+      items.map((it, idx) =>
+        enrichProduct(it, whNames, catMap, supMap, {
+          withDetails: true,
+          needSupplier: false,
+          needCostFallback: idx < 8,
+        })
+      )
     );
     res.json({ items: enriched });
   } catch (e) {
@@ -177,10 +205,19 @@ app.get('/api/products/by-category', requireAuth, async (req, res) => {
 app.get('/api/products/by-supplier', requireAuth, async (req, res) => {
   try {
     const sid = String(req.query.supplier_id || '');
-    const { whNames, catMap, supMap } = await getMaps();
-    const items = await bito.getProductsBySupplier(sid, 200);
+    const [{ whNames, catMap, supMap }, items] = await Promise.all([
+      getMaps(),
+      bito.getProductsBySupplier(sid, 200),
+      bito.getAllPricesCached(),
+    ]);
     const enriched = await Promise.all(
-      items.map((it, idx) => enrichProduct(it, whNames, catMap, supMap, idx < 25))
+      items.map((it, idx) =>
+        enrichProduct(it, whNames, catMap, supMap, {
+          withDetails: true,
+          needSupplier: false,
+          needCostFallback: idx < 8,
+        })
+      )
     );
     res.json({ items: enriched });
   } catch (e) {
@@ -190,14 +227,25 @@ app.get('/api/products/by-supplier', requireAuth, async (req, res) => {
 
 app.get('/api/products/plu', requireAuth, async (req, res) => {
   try {
-    const { whNames, catMap, supMap } = await getMaps();
-    const items = await bito.findPluProducts({
-      query: String(req.query.q || ''),
-      latest: req.query.latest === 'true',
-      pluMin: req.query.min_plu ? Number(req.query.min_plu) : null,
-      pluMax: req.query.max_plu ? Number(req.query.max_plu) : null,
-    });
-    const enriched = await Promise.all(items.slice(0, 24).map((it) => enrichProduct(it, whNames, catMap, supMap, true)));
+    const [{ whNames, catMap, supMap }, items] = await Promise.all([
+      getMaps(),
+      bito.findPluProducts({
+        query: String(req.query.q || ''),
+        latest: req.query.latest === 'true',
+        pluMin: req.query.min_plu ? Number(req.query.min_plu) : null,
+        pluMax: req.query.max_plu ? Number(req.query.max_plu) : null,
+      }),
+      bito.getAllPricesCached(),
+    ]);
+    const enriched = await Promise.all(
+      items.slice(0, 24).map((it, idx) =>
+        enrichProduct(it, whNames, catMap, supMap, {
+          withDetails: true,
+          needSupplier: false,
+          needCostFallback: idx < 8,
+        })
+      )
+    );
     res.json({ items: enriched });
   } catch (e) {
     res.status(500).json({ detail: e.message });
@@ -227,7 +275,6 @@ app.post('/api/products/create', requireAuth, async (req, res) => {
       });
       pid = created._id || created.id || '';
       if (!pid) return res.status(500).json({ detail: 'Bito mahsulot ID sini qaytarmadi' });
-      bito.invalidateProductsCache();
     }
 
     let purchaseId = null;
@@ -243,7 +290,6 @@ app.post('/api/products/create', requireAuth, async (req, res) => {
         note: '0709 mbt',
       });
       purchaseId = pRes._id || pRes.id || null;
-      bito.invalidateProductsCache();
     }
     res.json({ ok: true, product_id: pid, purchase_id: purchaseId });
   } catch (e) {
@@ -259,8 +305,10 @@ app.post('/api/products/update', requireAuth, async (req, res) => {
       newPlu: b.new_plu ?? null,
       newBarcode: b.new_barcode ?? null,
       newCategoryId: b.new_category_id ?? null,
+      newCost: b.new_cost !== undefined && b.new_cost !== null ? Number(b.new_cost) : null,
+      newSell: b.new_sell !== undefined && b.new_sell !== null ? Number(b.new_sell) : null,
     });
-    res.json({ ok: true, plu_saved: out.pluSaved, product: out.refetched });
+    res.json({ ok: true, plu_saved: out.pluSaved, product: out.refetched, cost: out.cost, sell: out.sell });
   } catch (e) {
     res.status(500).json({ detail: e.message });
   }
@@ -269,11 +317,10 @@ app.post('/api/products/update', requireAuth, async (req, res) => {
 app.post('/api/products/capitalize', requireAuth, async (req, res) => {
   try {
     const b = req.body || {};
-    bito.invalidateProductsCache();
     let prods = [];
     if (b.category_id) prods = await bito.getProductsByCategory(b.category_id, 1000);
     else if (b.supplier_id) prods = await bito.getProductsBySupplier(b.supplier_id, 1000);
-    else prods = await bito.getAllProductsCached();
+    else prods = await bito.getAllProductsCached(true);
 
     const targets = [];
     for (const p of prods) {
@@ -334,7 +381,13 @@ app.post('/api/invoice/analyze', requireAuth, upload.single('file'), async (req,
     const products = result.products || [];
     if (!products.length) return res.json({ products: [], suggested_suppliers: [], invoice_number: '', supplier_hint: '' });
 
-    const [unitsList, cats, sups] = await Promise.all([bito.getUnits(), bito.getCategories(), bito.getSuppliers()]);
+    const [unitsList, cats, sups, , pricesMap] = await Promise.all([
+      bito.getUnits(),
+      bito.getCategories(),
+      bito.getSuppliers(),
+      bito.getAllProductsCached(),
+      bito.getAllPricesCached(),
+    ]);
     const umap = bito.unitMap(unitsList);
     const donaId = umap.dona || umap['шт'] || unitsList[0]?._id || unitsList[0]?.id || '';
     const kgId = umap.kg || umap['кг'];
@@ -345,17 +398,27 @@ app.post('/api/invoice/analyze', requireAuth, upload.single('file'), async (req,
       const latinName = bito.toLatin(p.name || '');
       const origName = p.original_name || '';
       const bc = String(p.barcode || '').trim();
+      const pluHint = String(p.plu || '').trim();
 
       const candidates = [];
+      const seen = new Set();
       if (bc) {
         const ex = await bito.findByBarcode(bc);
-        if (ex) candidates.push(ex);
+        if (ex) { seen.add(ex._id || ex.id); candidates.push(ex); }
       }
-      const fuzzy = await bito.searchProducts(latinName || origName, 5);
-      const seen = new Set(candidates.map((c) => c._id || c.id));
-      for (const c of fuzzy) {
-        const cid = c._id || c.id;
-        if (cid && !seen.has(cid)) { seen.add(cid); candidates.push(c); }
+      if (pluHint) {
+        const byPlu = await bito.findPluProducts({ query: pluHint, limit: 3 });
+        for (const c of byPlu) {
+          const cid = c._id || c.id;
+          if (cid && !seen.has(cid)) { seen.add(cid); candidates.push(c); }
+        }
+      }
+      for (const qTry of [latinName, bito.toLatin(origName)].filter(Boolean)) {
+        const fuzzy = await bito.searchProducts(qTry, 8);
+        for (const c of fuzzy) {
+          const cid = c._id || c.id;
+          if (cid && !seen.has(cid)) { seen.add(cid); candidates.push(c); }
+        }
       }
       const found = candidates[0] || null;
 
@@ -374,7 +437,7 @@ app.post('/api/invoice/analyze', requireAuth, upload.single('file'), async (req,
         ai_name: latinName,
         original_name: origName,
         barcode: bc,
-        plu: String(p.plu || ''),
+        plu: pluHint,
         quantity: Number(p.quantity || 1),
         unit_id: unitId,
         unit_label: unitLabel,
@@ -387,12 +450,19 @@ app.post('/api/invoice/analyze', requireAuth, upload.single('file'), async (req,
         matched_id: found ? (found._id || found.id) : '',
         matched_name: found ? found.name : '',
         matched_stock: found ? bito.extractStock(found) : 0,
-        candidates: candidates.slice(0, 5).map((c) => ({
-          id: c._id || c.id,
-          name: c.name || '',
-          stock: bito.extractStock(c),
-          unit: bito.extractUnitName(c),
-        })),
+        candidates: candidates.slice(0, 10).map((c) => {
+          const cid = c._id || c.id;
+          const pr = pricesMap.get(cid) || { cost: 0, sell: 0 };
+          return {
+            id: cid,
+            name: c.name || '',
+            stock: bito.extractStock(c),
+            unit: bito.extractUnitName(c),
+            cost: pr.cost,
+            sell: pr.sell,
+            barcode: String(c.barcode || c.barcodes?.[0]?.barcode || ''),
+          };
+        }),
       });
     }
 
@@ -455,7 +525,6 @@ app.post('/api/invoice/submit', requireAuth, async (req, res) => {
         note: '0709 mbt',
       });
       purchaseId = pRes._id || pRes.id || null;
-      bito.invalidateProductsCache();
     }
     res.json({ ok: true, new_ok: newOk, new_fail: newFail, purchase_id: purchaseId, count: supplyItems.length });
   } catch (e) {
@@ -464,264 +533,314 @@ app.post('/api/invoice/submit', requireAuth, async (req, res) => {
 });
 
 // ── AI Chatbot ──
+async function handleSingleChatAction(intent, { text, reqBody, whNames, catMap, supMap, reservedPlus }) {
+  const action = intent?.action || 'reply';
+  if (action === 'reply') return { reply: intent.text || 'Tushundim.' };
+
+  if (action === 'sales_report') {
+    const rep = await bito.getSalesReport(intent.period || 'today');
+    return { reply: `${rep.label} hisoboti:`, report: rep };
+  }
+
+  if (action === 'check_stock') {
+    const q = (intent.query || text).trim();
+    const items = await bito.searchProducts(q, 10);
+    const enriched = await Promise.all(
+      items.slice(0, 5).map((it, idx) =>
+        enrichProduct(it, whNames, catMap, supMap, { withDetails: true, needSupplier: false, needCostFallback: idx < 3 })
+      )
+    );
+    if (!enriched.length) return { reply: `"${q}" bo'yicha omborda mahsulot topilmadi.` };
+    return { reply: `"${q}" bo'yicha natijalar:`, products: enriched, last_product: enriched[0] };
+  }
+
+  if (action === 'check_plu' || action === 'latest_plu') {
+    const items = action === 'latest_plu'
+      ? await bito.findPluProducts({ latest: true, limit: Number(intent.count || 20) })
+      : await bito.findPluProducts({
+          query: intent.query || '',
+          pluMin: intent.min_plu !== null && intent.min_plu !== undefined ? Number(intent.min_plu) : null,
+          pluMax: intent.max_plu !== null && intent.max_plu !== undefined ? Number(intent.max_plu) : null,
+        });
+    const enriched = await Promise.all(
+      items.slice(0, 10).map((it) => enrichProduct(it, whNames, catMap, supMap, { withDetails: true, needSupplier: false, needCostFallback: false }))
+    );
+    return { reply: enriched.length ? `${enriched.length} ta PLU topildi:` : 'PLU topilmadi.', products: enriched };
+  }
+
+  if (action === 'filter_category') {
+    const cat = bito.matchCategory(intent.query || '', await bito.getCategories());
+    if (!cat) return { reply: `"${intent.query}" kategoriyasi topilmadi.` };
+    const items = await bito.getProductsByCategory(cat._id || cat.id, 30);
+    const enriched = await Promise.all(
+      items.slice(0, 10).map((it) => enrichProduct(it, whNames, catMap, supMap, { withDetails: true, needSupplier: false, needCostFallback: false }))
+    );
+    return { reply: `${cat.name}: ${enriched.length} ta`, products: enriched };
+  }
+
+  if (action === 'filter_supplier') {
+    const sup = bito.matchSupplierByQuery(intent.query || '', await bito.getSuppliers());
+    if (!sup) return { reply: `"${intent.query}" taminotchisi topilmadi.` };
+    const items = await bito.getProductsBySupplier(sup._id || sup.id, 30);
+    const enriched = await Promise.all(
+      items.slice(0, 10).map((it) => enrichProduct(it, whNames, catMap, supMap, { withDetails: true, needSupplier: false, needCostFallback: false }))
+    );
+    return { reply: `${sup.name}: ${enriched.length} ta`, products: enriched };
+  }
+
+  const cid = crypto.randomBytes(5).toString('hex');
+
+  if (action === 'add_stock') {
+    const pq = (intent.product_query || '').trim();
+    const qty = Number(intent.quantity || 0);
+    if (qty <= 0) return { reply: pq ? `"${pq}" uchun nechta qo'shish kerakligini yozing.` : "Nechta qo'shish kerakligini yozing." };
+    const found = pq ? await bito.findByName(pq) : (reqBody?.last_product ? await bito.findByName(reqBody.last_product.name) : null);
+    if (!found) return { reply: `"${pq}" topilmadi.` };
+    const pid = found._id || found.id;
+    const det = await bito.getProductPricesAndSupplier(pid, false, true);
+    const hasCost = intent.purchase_price !== null && intent.purchase_price !== undefined;
+    const hasSell = intent.selling_price !== null && intent.selling_price !== undefined;
+    const cost = hasCost ? Number(intent.purchase_price) : det.cost;
+    const sell = hasSell ? Number(intent.selling_price) : det.sell;
+
+    let supId = '', supName = 'Taminotchisiz', hasSupplier = false;
+    if ((intent.supplier_query || '').trim()) {
+      const ms = bito.matchSupplierByQuery(intent.supplier_query, await bito.getSuppliers());
+      if (ms) { supId = ms._id || ms.id; supName = ms.name; hasSupplier = true; }
+    }
+
+    let catId = found.category_id || found.category?._id || '', catName = found.category?.name || '', hasCategory = false;
+    if ((intent.category_query || '').trim()) {
+      const mc = bito.matchCategory(intent.category_query, await bito.getCategories());
+      if (mc) { catId = mc._id || mc.id; catName = mc.name; hasCategory = true; }
+    }
+
+    if (hasCost && hasSell && hasSupplier && hasCategory) {
+      pendingChat.set(cid, { action: 'add_stock', productId: pid, name: found.name, qty, cost, sell, supId, catId });
+      return {
+        reply: 'Tasdiqlang:',
+        confirm: {
+          id: cid,
+          title: `Omborga qo'shish: ${found.name}`,
+          details: `${found.name}\nMiqdor: +${qty} ${bito.extractUnitName(found)}\nKelish: ${cost.toLocaleString()} so'm | Sotish: ${sell.toLocaleString()} so'm\nJami: ${(qty * cost).toLocaleString()} so'm\nTaminotchi: ${supName}\nKategoriya: ${catName || 'Kategoriyasiz'}`,
+        },
+      };
+    }
+
+    return {
+      reply: `${found.name} (+${qty} ${bito.extractUnitName(found)}) uchun ma'lumotlarni tekshiring:`,
+      add_draft: {
+        product_id: pid,
+        name: found.name,
+        unit: bito.extractUnitName(found),
+        qty,
+        cost,
+        sell,
+        sup_id: supId || 'none',
+        sup_name: supName,
+        cat_id: catId,
+        cat_name: catName || catMap[catId] || 'Kategoriyasiz',
+        missing: { cost: !hasCost, sell: !hasSell, supplier: !hasSupplier, category: !hasCategory },
+      },
+    };
+  }
+
+  if (action === 'rename_product') {
+    const pq = (intent.product_query || '').trim();
+    const newName = bito.toLatin(intent.new_name || '');
+    const found = pq ? await bito.findByName(pq) : (reqBody?.last_product ? await bito.findByName(reqBody.last_product.name) : null);
+    if (!found || newName.length < 3) return { reply: `"${pq || 'mahsulot'}" topilmadi yoki nom qisqa.` };
+    pendingChat.set(cid, { action: 'rename_product', id: found._id || found.id, newName });
+    return { reply: 'Tasdiqlang:', confirm: { id: cid, title: "Nomni o'zgartirish", details: `${found.name} -> ${newName}` } };
+  }
+
+  if (action === 'update_plu' || action === 'assign_free_plu') {
+    const pq = (intent.product_query || '').trim();
+    const found = pq ? await bito.findByName(pq) : (reqBody?.last_product ? await bito.findByName(reqBody.last_product.name) : null);
+    if (!found) return { reply: `"${pq}" topilmadi.` };
+    const all = await bito.getAllProductsCached();
+    const usedMap = new Map();
+    let maxUsed = 0;
+    for (const p of all) {
+      const pl = bito.extractPlu(p);
+      if (/^\d+$/.test(pl)) {
+        const num = Number(pl);
+        usedMap.set(num, p.name || '');
+        if (num > maxUsed) maxUsed = num;
+      }
+    }
+    let newPlu = String(intent.new_plu || '').trim();
+    let note = '';
+    if (action === 'assign_free_plu') {
+      const hasRange = intent.min_plu !== null && intent.min_plu !== undefined;
+      const lo = hasRange ? Number(intent.min_plu) : 1;
+      const hi = intent.max_plu != null ? Number(intent.max_plu) : Math.max(lo + 5000, maxUsed + 50);
+      const freeList = [];
+      for (let n = Math.min(lo, hi); n <= Math.max(lo, hi); n++) {
+        if (!usedMap.has(n) && !reservedPlus.has(n)) {
+          freeList.push(n);
+          if (freeList.length >= 5) break;
+        }
+      }
+      if (!freeList.length) return { reply: `${lo}-${hi} oralig'ida bo'sh PLU yo'q.` };
+      reservedPlus.add(freeList[0]);
+      newPlu = String(freeList[0]);
+      note = `\nTahlil: ${usedMap.size} ta PLU band. Bo'sh PLU lar: ${freeList.join(', ')}\nTavsiya: ${newPlu}`;
+    } else if (/^\d+$/.test(newPlu) && usedMap.has(Number(newPlu))) {
+      note = `\nDiqqat: ${newPlu} PLU hozir "${usedMap.get(Number(newPlu))}" da band!`;
+    }
+    pendingChat.set(cid, { action: 'update_plu', id: found._id || found.id, newPlu });
+    return { reply: 'Tasdiqlang:', confirm: { id: cid, title: `PLU biriktirish: ${found.name}`, details: `${found.name}\nYangi PLU: ${newPlu}${note}` } };
+  }
+
+  if (action === 'move_category') {
+    const pq = (intent.product_query || '').trim();
+    const cq = (intent.category_name || '').trim();
+    const matches = pq ? await bito.searchProducts(pq, 15) : [];
+    if (!matches.length || !cq) return { reply: 'Mahsulot yoki kategoriya topilmadi.' };
+    const cat = bito.matchCategory(cq, await bito.getCategories());
+    const catName = cat ? cat.name : bito.toLatin(cq);
+    pendingChat.set(cid, { action: 'move_category', ids: matches.map((m) => m._id || m.id), catId: cat ? (cat._id || cat.id) : '', catName, createCat: !cat });
+    return { reply: 'Tasdiqlang:', confirm: { id: cid, title: "Kategoriyaga o'tkazish", details: `${matches.length} ta mahsulot\nKategoriya: ${catName} (${cat ? 'mavjud' : 'yangi yaratiladi'})` } };
+  }
+
+  if (action === 'create_supplier') {
+    const name = bito.toLatin(intent.name || '');
+    pendingChat.set(cid, { action: 'create_supplier', name, phone: intent.phone || '' });
+    return { reply: 'Tasdiqlang:', confirm: { id: cid, title: 'Yangi taminotchi', details: name } };
+  }
+
+  if (action === 'create_category') {
+    const name = bito.toLatin(intent.name || '');
+    pendingChat.set(cid, { action: 'create_category', name });
+    return { reply: 'Tasdiqlang:', confirm: { id: cid, title: 'Yangi kategoriya', details: name } };
+  }
+
+  if (action === 'rename_supplier') {
+    const sup = bito.matchSupplierByQuery(intent.supplier_query || '', await bito.getSuppliers());
+    const newName = bito.toLatin(intent.new_name || '');
+    if (!sup) return { reply: 'Taminotchi topilmadi.' };
+    pendingChat.set(cid, { action: 'rename_supplier', id: sup._id || sup.id, newName });
+    return { reply: 'Tasdiqlang:', confirm: { id: cid, title: "Taminotchini o'zgartirish", details: `${sup.name} -> ${newName}` } };
+  }
+
+  if (action === 'update_price') {
+    const pq = (intent.product_query || '').trim();
+    const found = pq ? await bito.findByName(pq) : (reqBody?.last_product ? await bito.findByName(reqBody.last_product.name) : null);
+    if (!found) return { reply: `"${pq}" topilmadi.` };
+    const nc = intent.purchase_price !== null && intent.purchase_price !== undefined ? Number(intent.purchase_price) : null;
+    const ns = intent.selling_price !== null && intent.selling_price !== undefined ? Number(intent.selling_price) : null;
+    if (nc === null && ns === null) return { reply: `"${found.name}" uchun yangi kelish yoki sotish narxini yozing.` };
+    const pid = found._id || found.id;
+    const curPr = await bito.getProductPrices(pid);
+    pendingChat.set(cid, { action: 'update_price', id: pid, name: found.name, newCost: nc, newSell: ns });
+    const parts = [
+      `Hozirgi: Kelish ${curPr.cost.toLocaleString()} | Sotish ${curPr.sell.toLocaleString()} so'm`,
+    ];
+    if (nc !== null) parts.push(`Yangi kelish: ${nc.toLocaleString()} so'm`);
+    if (ns !== null) parts.push(`Yangi sotish: ${ns.toLocaleString()} so'm`);
+    return { reply: 'Tasdiqlang:', confirm: { id: cid, title: `Narxni o'zgartirish`, details: `${found.name}\n${parts.join('\n')}` } };
+  }
+
+  if (action === 'delete_product') {
+    const pq = (intent.product_query || '').trim();
+    const found = pq ? await bito.findByName(pq) : (reqBody?.last_product ? await bito.findByName(reqBody.last_product.name) : null);
+    if (!found) return { reply: `"${pq}" topilmadi.` };
+    pendingChat.set(cid, { action: 'delete_product', id: found._id || found.id, name: found.name });
+    return { reply: 'Tasdiqlang:', confirm: { id: cid, title: "Mahsulotni o'chirish", details: `${found.name}\nDiqqat: Bito.uz dan o'chiriladi.` } };
+  }
+
+  if (action === 'capitalize_products') {
+    let prods = [];
+    if (intent.category_query) {
+      const cat = bito.matchCategory(intent.category_query, await bito.getCategories());
+      if (!cat) return { reply: `"${intent.category_query}" kategoriyasi topilmadi.` };
+      prods = await bito.getProductsByCategory(cat._id || cat.id, 1000);
+    } else if (intent.supplier_query) {
+      const sup = bito.matchSupplierByQuery(intent.supplier_query, await bito.getSuppliers());
+      if (!sup) return { reply: `"${intent.supplier_query}" taminotchisi topilmadi.` };
+      prods = await bito.getProductsBySupplier(sup._id || sup.id, 1000);
+    } else {
+      prods = await bito.getAllProductsCached(true);
+    }
+    const targets = prods
+      .filter((p) => (p.name || '').trim() && /^[a-zа-яўқғҳ]/.test((p.name || '').trim()))
+      .map((p) => ({ id: p._id || p.id, new: p.name.trim()[0].toUpperCase() + p.name.trim().slice(1) }));
+    if (!targets.length) return { reply: "Barcha mahsulotlarning bosh harfi allaqachon katta harfda." };
+    pendingChat.set(cid, { action: 'capitalize_products', targets });
+    return { reply: 'Tasdiqlang:', confirm: { id: cid, title: 'Bosh harfni katta qilish', details: `${targets.length} ta mahsulot (${targets[0].new}...)` } };
+  }
+
+  return { reply: "Buyruqni aniqroq yozing." };
+}
+
 app.post('/api/chat', requireAuth, async (req, res) => {
   try {
     const text = String(req.body?.message || '').trim();
     if (!text) return res.json({ reply: 'Xabar yozing.' });
 
-    let intent;
+    let parsed;
     try {
-      intent = await ai.aiChatIntent(text, req.body?.history || [], req.body?.last_product || null);
+      parsed = await ai.aiChatIntent(text, req.body?.history || [], req.body?.last_product || null);
     } catch {
-      intent = { action: 'reply', text: "AI vaqtincha band, qayta urinib ko'ring." };
-    }
-    const action = intent.action || 'reply';
-    if (action === 'reply') return res.json({ reply: intent.text || 'Tushundim.' });
-
-    if (action === 'sales_report') {
-      const rep = await bito.getSalesReport(intent.period || 'today');
-      return res.json({
-        reply: `${rep.label} hisoboti:`,
-        report: rep,
-      });
+      parsed = { action: 'reply', text: "AI vaqtincha band, qayta urinib ko'ring." };
     }
 
-    const { whNames, catMap, supMap } = await getMaps();
+    const actionList = Array.isArray(parsed)
+      ? parsed
+      : Array.isArray(parsed?.actions) && parsed.actions.length
+      ? parsed.actions
+      : [parsed];
 
-    if (action === 'check_stock') {
-      const q = (intent.query || text).trim();
-      const items = await bito.searchProducts(q, 10);
-      const enriched = await Promise.all(items.slice(0, 3).map((it) => enrichProduct(it, whNames, catMap, supMap, true)));
-      if (!enriched.length) return res.json({ reply: `"${q}" bo'yicha omborda mahsulot topilmadi.` });
-      return res.json({
-        reply: `"${q}" bo'yicha natijalar:`,
-        products: enriched,
-        last_product: enriched[0],
-      });
+    if (actionList.length === 1 && (actionList[0]?.action || 'reply') === 'reply') {
+      return res.json({ reply: actionList[0].text || 'Tushundim.' });
     }
 
-    if (action === 'check_plu' || action === 'latest_plu') {
-      const items = action === 'latest_plu'
-        ? await bito.findPluProducts({ latest: true, limit: Number(intent.count || 20) })
-        : await bito.findPluProducts({
-            query: intent.query || '',
-            pluMin: intent.min_plu !== null && intent.min_plu !== undefined ? Number(intent.min_plu) : null,
-            pluMax: intent.max_plu !== null && intent.max_plu !== undefined ? Number(intent.max_plu) : null,
-          });
-      const enriched = await Promise.all(items.slice(0, 10).map((it) => enrichProduct(it, whNames, catMap, supMap, true)));
-      return res.json({ reply: enriched.length ? `${enriched.length} ta PLU topildi:` : 'PLU topilmadi.', products: enriched });
+    const [{ whNames, catMap, supMap }] = await Promise.all([
+      getMaps(),
+      bito.getAllProductsCached(),
+      bito.getAllPricesCached(),
+    ]);
+    const reservedPlus = new Set();
+
+    const results = [];
+    for (const itemIntent of actionList.slice(0, 20)) {
+      results.push(
+        await handleSingleChatAction(itemIntent, {
+          text,
+          reqBody: req.body,
+          whNames,
+          catMap,
+          supMap,
+          reservedPlus,
+        })
+      );
     }
 
-    if (action === 'filter_category') {
-      const cat = bito.matchCategory(intent.query || '', await bito.getCategories());
-      if (!cat) return res.json({ reply: `"${intent.query}" kategoriyasi topilmadi.` });
-      const items = await bito.getProductsByCategory(cat._id || cat.id, 30);
-      const enriched = await Promise.all(items.slice(0, 10).map((it) => enrichProduct(it, whNames, catMap, supMap, true)));
-      return res.json({ reply: `${cat.name}: ${enriched.length} ta`, products: enriched });
+    if (results.length === 1) {
+      return res.json(results[0]);
     }
 
-    if (action === 'filter_supplier') {
-      const sup = bito.matchSupplierByQuery(intent.query || '', await bito.getSuppliers());
-      if (!sup) return res.json({ reply: `"${intent.query}" taminotchisi topilmadi.` });
-      const items = await bito.getProductsBySupplier(sup._id || sup.id, 30);
-      const enriched = await Promise.all(items.slice(0, 10).map((it) => enrichProduct(it, whNames, catMap, supMap, true)));
-      return res.json({ reply: `${sup.name}: ${enriched.length} ta`, products: enriched });
-    }
+    const confirms = results.map((r) => r.confirm).filter(Boolean);
+    const add_drafts = results.map((r) => r.add_draft).filter(Boolean);
+    const products = results.flatMap((r) => r.products || []);
+    const report = results.find((r) => r.report)?.report;
+    const notes = results
+      .filter((r) => !r.confirm && !r.add_draft && r.reply)
+      .map((r) => r.reply);
 
-    const cid = crypto.randomBytes(5).toString('hex');
+    const headerParts = [];
+    if (confirms.length) headerParts.push(`${confirms.length} ta amal tasdiqlash uchun tayyor:`);
+    if (add_drafts.length) headerParts.push(`${add_drafts.length} ta mahsulot qo'shish uchun tayyor:`);
+    if (notes.length) headerParts.push(...notes);
 
-    if (action === 'add_stock') {
-      const pq = (intent.product_query || '').trim();
-      const qty = Number(intent.quantity || 0);
-      if (qty <= 0) return res.json({ reply: "Nechta qo'shish kerakligini yozing." });
-      const found = pq ? await bito.findByName(pq) : (req.body?.last_product ? await bito.findByName(req.body.last_product.name) : null);
-      if (!found) return res.json({ reply: `"${pq}" topilmadi.` });
-      const pid = found._id || found.id;
-      const det = await bito.getProductPricesAndSupplier(pid, true);
-      const hasCost = intent.purchase_price !== null && intent.purchase_price !== undefined;
-      const hasSell = intent.selling_price !== null && intent.selling_price !== undefined;
-      const cost = hasCost ? Number(intent.purchase_price) : det.cost;
-      const sell = hasSell ? Number(intent.selling_price) : det.sell;
-
-      let supId = '', supName = 'Taminotchisiz', hasSupplier = false;
-      if ((intent.supplier_query || '').trim()) {
-        const ms = bito.matchSupplierByQuery(intent.supplier_query, await bito.getSuppliers());
-        if (ms) {
-          supId = ms._id || ms.id;
-          supName = ms.name;
-          hasSupplier = true;
-        }
-      }
-
-      let catId = found.category_id || found.category?._id || '', catName = found.category?.name || '', hasCategory = false;
-      if ((intent.category_query || '').trim()) {
-        const mc = bito.matchCategory(intent.category_query, await bito.getCategories());
-        if (mc) {
-          catId = mc._id || mc.id;
-          catName = mc.name;
-          hasCategory = true;
-        }
-      }
-
-      if (hasCost && hasSell && hasSupplier && hasCategory) {
-        pendingChat.set(cid, { action: 'add_stock', productId: pid, name: found.name, qty, cost, sell, supId, catId });
-        return res.json({
-          reply: 'Tasdiqlang:',
-          confirm: {
-            id: cid,
-            title: "Omborga qo'shish",
-            details: `${found.name}\nMiqdor: +${qty} ${bito.extractUnitName(found)}\nKelish: ${cost.toLocaleString()} so'm | Sotish: ${sell.toLocaleString()} so'm\nTaminotchi: ${supName}\nKategoriya: ${catName || 'Kategoriyasiz'}`,
-          },
-        });
-      }
-
-      return res.json({
-        reply: `${found.name} (+${qty} ${bito.extractUnitName(found)}) uchun qolgan ma'lumotlarni kiriting yoki o'tkazib yuboring:`,
-        add_draft: {
-          product_id: pid,
-          name: found.name,
-          unit: bito.extractUnitName(found),
-          qty,
-          cost,
-          sell,
-          sup_id: supId || 'none',
-          sup_name: supName,
-          cat_id: catId,
-          cat_name: catName || catMap[catId] || 'Kategoriyasiz',
-          missing: {
-            cost: !hasCost,
-            sell: !hasSell,
-            supplier: !hasSupplier,
-            category: !hasCategory,
-          },
-        },
-      });
-    }
-
-    if (action === 'rename_product') {
-      const pq = (intent.product_query || '').trim();
-      const newName = bito.toLatin(intent.new_name || '');
-      const found = pq ? await bito.findByName(pq) : (req.body?.last_product ? await bito.findByName(req.body.last_product.name) : null);
-      if (!found || newName.length < 3) return res.json({ reply: 'Mahsulot topilmadi yoki nom qisqa.' });
-      pendingChat.set(cid, { action: 'rename_product', id: found._id || found.id, newName });
-      return res.json({ reply: 'Tasdiqlang:', confirm: { id: cid, title: "Nomni o'zgartirish", details: `${found.name} -> ${newName}` } });
-    }
-
-    if (action === 'update_plu' || action === 'assign_free_plu') {
-      const pq = (intent.product_query || '').trim();
-      const found = pq ? await bito.findByName(pq) : (req.body?.last_product ? await bito.findByName(req.body.last_product.name) : null);
-      if (!found) return res.json({ reply: `"${pq}" topilmadi.` });
-      bito.invalidateProductsCache();
-      const all = await bito.getAllProductsCached();
-      const usedMap = new Map();
-      let maxUsed = 0;
-      for (const p of all) {
-        const pl = bito.extractPlu(p);
-        if (/^\d+$/.test(pl)) {
-          const num = Number(pl);
-          usedMap.set(num, p.name || '');
-          if (num > maxUsed) maxUsed = num;
-        }
-      }
-      let newPlu = String(intent.new_plu || '').trim();
-      let note = '';
-      if (action === 'assign_free_plu') {
-        const hasRange = intent.min_plu !== null && intent.min_plu !== undefined;
-        const lo = hasRange ? Number(intent.min_plu) : 1;
-        const hi = intent.max_plu != null ? Number(intent.max_plu) : Math.max(lo + 5000, maxUsed + 50);
-        const freeList = [];
-        for (let n = Math.min(lo, hi); n <= Math.max(lo, hi); n++) {
-          if (!usedMap.has(n)) {
-            freeList.push(n);
-            if (freeList.length >= 5) break;
-          }
-        }
-        if (!freeList.length) return res.json({ reply: `${lo}-${hi} oralig'ida bo'sh PLU yo'q.` });
-        newPlu = String(freeList[0]);
-        note = `\nTahlil: ${usedMap.size} ta PLU band. Bo'sh PLU lar: ${freeList.join(', ')}\nTavsiya: ${newPlu}`;
-      } else if (/^\d+$/.test(newPlu) && usedMap.has(Number(newPlu))) {
-        note = `\nDiqqat: ${newPlu} PLU hozir "${usedMap.get(Number(newPlu))}" da band!`;
-      }
-      pendingChat.set(cid, { action: 'update_plu', id: found._id || found.id, newPlu });
-      return res.json({ reply: 'Tasdiqlang:', confirm: { id: cid, title: 'PLU biriktirish', details: `${found.name}\nYangi PLU: ${newPlu}${note}` } });
-    }
-
-    if (action === 'move_category') {
-      const pq = (intent.product_query || '').trim();
-      const cq = (intent.category_name || '').trim();
-      const matches = pq ? await bito.searchProducts(pq, 15) : [];
-      if (!matches.length || !cq) return res.json({ reply: 'Mahsulot yoki kategoriya topilmadi.' });
-      const cat = bito.matchCategory(cq, await bito.getCategories());
-      const catName = cat ? cat.name : bito.toLatin(cq);
-      pendingChat.set(cid, { action: 'move_category', ids: matches.map((m) => m._id || m.id), catId: cat ? (cat._id || cat.id) : '', catName, createCat: !cat });
-      return res.json({ reply: 'Tasdiqlang:', confirm: { id: cid, title: "Kategoriyaga o'tkazish", details: `${matches.length} ta mahsulot\nKategoriya: ${catName} (${cat ? 'mavjud' : 'yangi yaratiladi'})` } });
-    }
-
-    if (action === 'create_supplier') {
-      const name = bito.toLatin(intent.name || '');
-      pendingChat.set(cid, { action: 'create_supplier', name, phone: intent.phone || '' });
-      return res.json({ reply: 'Tasdiqlang:', confirm: { id: cid, title: 'Yangi taminotchi', details: name } });
-    }
-
-    if (action === 'create_category') {
-      const name = bito.toLatin(intent.name || '');
-      pendingChat.set(cid, { action: 'create_category', name });
-      return res.json({ reply: 'Tasdiqlang:', confirm: { id: cid, title: 'Yangi kategoriya', details: name } });
-    }
-
-    if (action === 'rename_supplier') {
-      const sup = bito.matchSupplierByQuery(intent.supplier_query || '', await bito.getSuppliers());
-      const newName = bito.toLatin(intent.new_name || '');
-      if (!sup) return res.json({ reply: 'Taminotchi topilmadi.' });
-      pendingChat.set(cid, { action: 'rename_supplier', id: sup._id || sup.id, newName });
-      return res.json({ reply: 'Tasdiqlang:', confirm: { id: cid, title: "Taminotchini o'zgartirish", details: `${sup.name} -> ${newName}` } });
-    }
-
-    if (action === 'update_price') {
-      const pq = (intent.product_query || '').trim();
-      const found = pq ? await bito.findByName(pq) : (req.body?.last_product ? await bito.findByName(req.body.last_product.name) : null);
-      if (!found) return res.json({ reply: `"${pq}" topilmadi.` });
-      const nc = intent.purchase_price !== null && intent.purchase_price !== undefined ? Number(intent.purchase_price) : null;
-      const ns = intent.selling_price !== null && intent.selling_price !== undefined ? Number(intent.selling_price) : null;
-      if (nc === null && ns === null) return res.json({ reply: 'Yangi kelish yoki sotish narxini yozing.' });
-      pendingChat.set(cid, { action: 'update_price', id: found._id || found.id, name: found.name, newCost: nc, newSell: ns });
-      const parts = [];
-      if (nc !== null) parts.push(`Kelish: ${nc.toLocaleString()} so'm`);
-      if (ns !== null) parts.push(`Sotish: ${ns.toLocaleString()} so'm`);
-      return res.json({ reply: 'Tasdiqlang:', confirm: { id: cid, title: "Narxni o'zgartirish", details: `${found.name}\n${parts.join('\n')}` } });
-    }
-
-    if (action === 'delete_product') {
-      const pq = (intent.product_query || '').trim();
-      const found = pq ? await bito.findByName(pq) : (req.body?.last_product ? await bito.findByName(req.body.last_product.name) : null);
-      if (!found) return res.json({ reply: `"${pq}" topilmadi.` });
-      pendingChat.set(cid, { action: 'delete_product', id: found._id || found.id, name: found.name });
-      return res.json({ reply: 'Tasdiqlang:', confirm: { id: cid, title: "Mahsulotni o'chirish", details: `${found.name}\nDiqqat: Bito.uz dan o'chiriladi.` } });
-    }
-
-    if (action === 'capitalize_products') {
-      bito.invalidateProductsCache();
-      let prods = [];
-      if (intent.category_query) {
-        const cat = bito.matchCategory(intent.category_query, await bito.getCategories());
-        if (!cat) return res.json({ reply: `"${intent.category_query}" kategoriyasi topilmadi.` });
-        prods = await bito.getProductsByCategory(cat._id || cat.id, 1000);
-      } else if (intent.supplier_query) {
-        const sup = bito.matchSupplierByQuery(intent.supplier_query, await bito.getSuppliers());
-        if (!sup) return res.json({ reply: `"${intent.supplier_query}" taminotchisi topilmadi.` });
-        prods = await bito.getProductsBySupplier(sup._id || sup.id, 1000);
-      } else {
-        prods = await bito.getAllProductsCached();
-      }
-      const targets = prods
-        .filter((p) => (p.name || '').trim() && /^[a-zа-яўқғҳ]/.test((p.name || '').trim()))
-        .map((p) => ({ id: p._id || p.id, new: p.name.trim()[0].toUpperCase() + p.name.trim().slice(1) }));
-      if (!targets.length) return res.json({ reply: "Barcha mahsulotlarning bosh harfi allaqachon katta harfda." });
-      pendingChat.set(cid, { action: 'capitalize_products', targets });
-      return res.json({ reply: 'Tasdiqlang:', confirm: { id: cid, title: 'Bosh harfni katta qilish', details: `${targets.length} ta mahsulot (${targets[0].new}...)` } });
-    }
-
-    res.json({ reply: "Buyruqni aniqroq yozing." });
+    res.json({
+      reply: headerParts.join('\n') || 'Natija:',
+      ...(products.length ? { products, last_product: products[0] } : {}),
+      ...(confirms.length ? { confirms } : {}),
+      ...(add_drafts.length ? { add_drafts } : {}),
+      ...(report ? { report } : {}),
+    });
   } catch (e) {
     res.status(500).json({ detail: e.message });
   }
@@ -744,14 +863,13 @@ app.post('/api/chat/confirm', requireAuth, async (req, res) => {
         supplierId: !d.sup_id || d.sup_id === 'none' ? '' : d.sup_id,
         note: '0709 mbt',
       });
-      bito.invalidateProductsCache();
       return res.json({ ok: true, reply: `${d.name} ga +${d.qty} qo'shildi.` });
     }
 
     const p = pendingChat.get(req.body?.confirm_id);
     pendingChat.delete(req.body?.confirm_id);
-    if (!p) return res.json({ ok: false, reply: '❌ Tasdiqlash muddati tugagan.' });
-    if (!req.body?.approve) return res.json({ ok: true, reply: '❌ Bekor qilindi.' });
+    if (!p) return res.json({ ok: false, reply: 'Tasdiqlash muddati tugagan.' });
+    if (!req.body?.approve) return res.json({ ok: true, reply: 'Bekor qilindi.' });
 
     if (p.action === 'add_stock') {
       if (p.catId) {
@@ -762,7 +880,6 @@ app.post('/api/chat/confirm', requireAuth, async (req, res) => {
         supplierId: p.supId,
         note: '0709 mbt',
       });
-      bito.invalidateProductsCache();
       return res.json({ ok: true, reply: `${p.name} ga +${p.qty} qo'shildi.` });
     }
     if (p.action === 'rename_product') {
@@ -822,5 +939,5 @@ app.post('/api/chat/confirm', requireAuth, async (req, res) => {
 app.listen(PORT, '0.0.0.0', () => {
   console.log(`Shukrona Taminot Node.js Backend http://0.0.0.0:${PORT} da ishga tushdi`);
   // Server ishga tushishi bilan keshni oldindan yuklash
-  Promise.all([getMaps(), bito.getAllProductsCached(), bito.getPriceIds()]).catch(() => {});
+  Promise.all([getMaps(), bito.getAllProductsCached(), bito.getPriceIds(), bito.getAllPricesCached()]).catch(() => {});
 });

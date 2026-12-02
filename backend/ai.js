@@ -113,7 +113,11 @@ Siz Bito.uz ombor yordamchisisiz. Kontekst: ${lastInfo}
 Oldingi suhbat: ${history.slice(-6).join('\n')}
 Foydalanuvchi xabari: "${userText}"
 
-FAQAT quyidagi JSONlardan birini qaytaring:
+MUHIM: Agar foydalanuvchi BIR NECHTA mahsulot yoki BIR NECHTA amal so'rasa (masalan: "ca bruni, ca bely, mars narxini 8999 qil" yoki "olma 10 kg 12000 dan va banan 5 kg 18000 dan qosh"), FAQAT quyidagi ko'rinishda JSON array qaytaring:
+{"actions": [ <action1>, <action2>, ... ]}
+Bitta amal bo'lsa oddiy bitta JSON qaytaring.
+
+Amal turlari:
 1) PLU so'rash/oraliq: {"action": "check_plu", "query": "...", "min_plu": null, "max_plu": null}
 2) Eng oxirgi PLU lar: {"action": "latest_plu", "count": 20}
 3) Qoldiq/narx so'rash: {"action": "check_stock", "query": "..."}
@@ -121,7 +125,6 @@ FAQAT quyidagi JSONlardan birini qaytaring:
 5) Mahsulot nomini o'zgartirish: {"action": "rename_product", "product_query": "...", "new_name": "..."}
 6) Aniq raqam bilan PLU o'zgartirish ("olma plu sini 318 qil", "shunga plu 450 qoy"): {"action": "update_plu", "product_query": "...", "new_plu": "318"}
 7) Barcha PLU larni tekshirib bo'sh PLU topib tavsiya qilish va biriktirish ("olma ga plu qoyib ber", "shunga bosh plu tavsiya qil", "avakadoga 300 400 orasida bosh plu qoy"): {"action": "assign_free_plu", "product_query": "...", "min_plu": null, "max_plu": null}
-(Eslatma: agar oraliq aytilmagan bo'lsa min_plu va max_plu ni null yozing; oraliq aytilgan bo'lsa masalan 300 va 400 yozing.)
 8) Taminotchi nomini o'zgartirish: {"action": "rename_supplier", "supplier_query": "...", "new_name": "..."}
 9) Kategoriya bo'yicha filtrlash: {"action": "filter_category", "query": "..."}
 10) Taminotchi bo'yicha filtrlash: {"action": "filter_supplier", "query": "..."}
@@ -129,7 +132,8 @@ FAQAT quyidagi JSONlardan birini qaytaring:
 12) Yangi kategoriya yaratish: {"action": "create_category", "name": "..."}
 13) Mahsulotni kategoriyaga o'tkazish: {"action": "move_category", "product_query": "...", "category_name": "..."}
 14) Bosh harfni katta qilish: {"action": "capitalize_products", "category_query": "", "supplier_query": ""}
-15) Mahsulot narxini (kelish/sotish) o'zgartirish ("non sotish narxini 5000 qil", "baranki kelish narxini 12000 ga ozgartir"): {"action": "update_price", "product_query": "...", "purchase_price": null, "selling_price": null}
+15) Mahsulot narxini o'zgartirish ("ca bruni narxini 8999 qil", "non sotish narxini 5000 qil", "baranki kelish narxini 12000 sotish 15000 qil"): {"action": "update_price", "product_query": "...", "purchase_price": null, "selling_price": null}
+   (Eslatma: agar faqat "narxini ... qil" deyilsa va "kelish" deyilmasa -> selling_price ga yozing, purchase_price ni null qoldiring!)
 16) Mahsulotni o'chirish ("non mahsulotini ochir", "shuni delete qil"): {"action": "delete_product", "product_query": "..."}
 17) Savdo hisoboti ("bugun qancha savdo boldi", "kecha savdo", "haftalik savdo", "oylik savdo", "karta naqd uzcard humo hisobot"): {"action": "sales_report", "period": "today | yesterday | week | month"}
 18) Oddiy javob: {"action": "reply", "text": "..."}

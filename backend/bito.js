@@ -54,18 +54,27 @@ function fuzzyTokens(normText) {
 function similarity(a, b) {
   if (a === b) return 1;
   if (!a.length || !b.length) return 0;
-  // Levenshtein-based ratio
-  const dp = Array.from({ length: a.length + 1 }, () => new Array(b.length + 1).fill(0));
-  for (let i = 0; i <= a.length; i++) dp[i][0] = i;
-  for (let j = 0; j <= b.length; j++) dp[0][j] = j;
+  const maxLen = Math.max(a.length, b.length);
+  if (Math.abs(a.length - b.length) / maxLen > 0.35) return 0;
+  // 1D Levenshtein row for fast comparison without 2D matrix allocations
+  let prev = new Uint16Array(b.length + 1);
+  let curr = new Uint16Array(b.length + 1);
+  for (let j = 0; j <= b.length; j++) prev[j] = j;
   for (let i = 1; i <= a.length; i++) {
+    curr[0] = i;
+    const ai = a.charCodeAt(i - 1);
     for (let j = 1; j <= b.length; j++) {
-      const cost = a[i - 1] === b[j - 1] ? 0 : 1;
-      dp[i][j] = Math.min(dp[i - 1][j] + 1, dp[i][j - 1] + 1, dp[i - 1][j - 1] + cost);
+      const cost = ai === b.charCodeAt(j - 1) ? 0 : 1;
+      const d = prev[j] + 1;
+      const ins = curr[j - 1] + 1;
+      const sub = prev[j - 1] + cost;
+      curr[j] = d < ins ? (d < sub ? d : sub) : (ins < sub ? ins : sub);
     }
+    const tmp = prev;
+    prev = curr;
+    curr = tmp;
   }
-  const dist = dp[a.length][b.length];
-  return 1 - dist / Math.max(a.length, b.length);
+  return 1 - prev[b.length] / maxLen;
 }
 
 export function fuzzyMatchScore(qn, nameN) {
@@ -159,7 +168,7 @@ export async function bitoDelete(path) {
 
 export async function deleteProduct(productId) {
   const res = await bitoDelete(`/product/delete/${productId}`);
-  invalidateProductsCache();
+  removeCachedProduct(productId);
   return res;
 }
 
@@ -173,11 +182,85 @@ let priceIdsCache = {};
 let productsCache = [];
 let productsCacheTs = 0;
 let productsFetchPromise = null;
-const productDetailsCache = new Map(); // pid -> { cost, sell, extraSupplier, ts }
+const productsById = new Map();
+const productsByBarcode = new Map();
+const productsByPlu = new Map();
+const productDetailsCache = new Map(); // pid -> { cost, sell, extraSupplier, supChecked, costChecked, ts }
 
-export function invalidateProductsCache() {
-  productsCacheTs = 0;
-  productDetailsCache.clear();
+let allPricesMap = new Map(); // pid -> { cost, sell }
+let allPricesTs = 0;
+let allPricesComplete = false;
+let allPricesFetchPromise = null;
+
+function indexProduct(it) {
+  if (!it) return;
+  const pid = it._id || it.id || '';
+  it._norm = normSearch(it.name || '');
+  const codes = [];
+  if (it.barcode) codes.push(String(it.barcode).trim());
+  if (Array.isArray(it.barcodes)) {
+    for (const b of it.barcodes) {
+      const bc = typeof b === 'string' ? b.trim() : String(b?.barcode || '').trim();
+      if (bc && !codes.includes(bc)) codes.push(bc);
+    }
+  }
+  it._bc = codes[0] || '';
+  it._bcs = codes;
+  it._plu = extractPlu(it);
+  if (pid) productsById.set(pid, it);
+  for (const bc of codes) {
+    if (bc) productsByBarcode.set(bc, it);
+  }
+  if (it._plu && !productsByPlu.has(it._plu)) {
+    productsByPlu.set(it._plu, it);
+  }
+}
+
+function rebuildProductIndexes(list) {
+  productsById.clear();
+  productsByBarcode.clear();
+  productsByPlu.clear();
+  for (const it of list) indexProduct(it);
+}
+
+export function upsertCachedProduct(prod) {
+  if (!prod) return;
+  const pid = prod._id || prod.id || '';
+  if (!pid) return;
+  indexProduct(prod);
+  if (productsCache.length) {
+    const idx = productsCache.findIndex((p) => (p._id || p.id) === pid);
+    if (idx >= 0) productsCache[idx] = prod;
+    else productsCache.unshift(prod);
+  }
+  productDetailsCache.delete(pid);
+}
+
+export function removeCachedProduct(productId) {
+  if (!productId) return;
+  const existing = productsById.get(productId);
+  if (existing) {
+    for (const bc of existing._bcs || []) productsByBarcode.delete(bc);
+    if (existing._plu && productsByPlu.get(existing._plu) === existing) productsByPlu.delete(existing._plu);
+  }
+  productsById.delete(productId);
+  if (productsCache.length) {
+    productsCache = productsCache.filter((p) => (p._id || p.id) !== productId);
+  }
+  productDetailsCache.delete(productId);
+  allPricesMap.delete(productId);
+}
+
+export function invalidateProductsCache(hard = false) {
+  if (hard) {
+    productsCacheTs = 0;
+    allPricesTs = 0;
+    productDetailsCache.clear();
+  } else {
+    // Trigger background refresh on next read without stalling interactive searches
+    if (productsCacheTs > 0) productsCacheTs = Math.min(productsCacheTs, Date.now() - 181_000);
+    if (allPricesTs > 0) allPricesTs = Math.min(allPricesTs, Date.now() - 181_000);
+  }
 }
 
 export async function getUnits() {
@@ -261,57 +344,146 @@ export async function getPriceIds() {
 
 const purchaseSupplierCache = new Map();
 
-export async function getProductPricesAndSupplier(productId, needSupplier = false) {
+export async function getAllPricesCached(forceRefresh = false) {
+  const now = Date.now();
+  if (!forceRefresh && allPricesTs > 0) {
+    if (now - allPricesTs > 180_000 && !allPricesFetchPromise) {
+      refreshAllPrices().catch(() => {});
+    }
+    return allPricesMap;
+  }
+  return refreshAllPrices();
+}
+
+async function refreshAllPrices() {
+  if (allPricesFetchPromise) return allPricesFetchPromise;
+  allPricesFetchPromise = (async () => {
+    try {
+      const pids = await getPriceIds();
+      const first = await bitoPost('/price/items/get-paging', { page: 1, limit: 200, organization_id: ORG_ID });
+      const batch1 = first?.data?.data || [];
+      const total = Number(first?.data?.total || batch1.length);
+      const rows = [...batch1];
+      const maxPages = Math.min(30, Math.ceil(total / 200));
+      if (maxPages >= 2) {
+        const rest = await Promise.all(
+          Array.from({ length: maxPages - 1 }, (_, i) =>
+            bitoPost('/price/items/get-paging', { page: i + 2, limit: 200, organization_id: ORG_ID })
+              .then((r) => r?.data?.data || [])
+              .catch(() => [])
+          )
+        );
+        for (const b of rest) rows.push(...b);
+      }
+      const nextMap = new Map();
+      for (const row of rows) {
+        const prodId = row.product_id || row.product?._id || '';
+        if (!prodId) continue;
+        const rpid = row.price_id || row.price?._id || '';
+        const amt = Number(row.amount || 0);
+        const prev = nextMap.get(prodId) || { cost: 0, sell: 0 };
+        if (rpid === pids.tannarx) prev.cost = amt;
+        else if (rpid === pids.sotuv) prev.sell = amt;
+        nextMap.set(prodId, prev);
+      }
+      allPricesMap = nextMap;
+      allPricesComplete = total <= maxPages * 200;
+      allPricesTs = Date.now();
+      return allPricesMap;
+    } catch {
+      return allPricesMap;
+    } finally {
+      allPricesFetchPromise = null;
+    }
+  })();
+  return allPricesFetchPromise;
+}
+
+export async function getProductPricesAndSupplier(productId, needSupplier = false, needCostFallback = true) {
   const cached = productDetailsCache.get(productId);
-  if (cached && Date.now() - cached.ts < 180_000 && (!needSupplier || cached.supChecked)) {
+  if (
+    cached &&
+    Date.now() - cached.ts < 300_000 &&
+    (!needSupplier || cached.supChecked) &&
+    (!needCostFallback || cached.costChecked)
+  ) {
     return { cost: cached.cost, sell: cached.sell, extraSupplier: cached.extraSupplier };
   }
-  let cost = 0, sell = 0, extraSupplier = '';
+
+  let cost = 0, sell = 0, extraSupplier = cached?.extraSupplier || '';
   try {
-    const pids = await getPriceIds();
-    const [priceRes, stockRes] = await Promise.all([
-      bitoPost('/price/items/get-paging', { page: 1, limit: 10, organization_id: ORG_ID, product_id: productId }).catch(() => ({})),
-      bitoPost('/product-stock/get-paging', { page: 1, limit: 5, product_id: productId }).catch(() => ({})),
-    ]);
-    for (const row of priceRes?.data?.data || []) {
-      const rpid = row.price_id || row.price?._id || '';
-      const amt = Number(row.amount || 0);
-      if (rpid === pids.tannarx) cost = amt;
-      else if (rpid === pids.sotuv) sell = amt;
-    }
-    const stockRows = stockRes?.data?.data || [];
-    for (const srow of stockRows) {
-      if (cost === 0) {
-        const c = Number(srow.cost || srow.initial_cost || 0);
-        if (c > 0) cost = c;
+    const pricesMap = await getAllPricesCached();
+    const mapped = pricesMap.get(productId);
+    if (mapped) {
+      cost = mapped.cost || 0;
+      sell = mapped.sell || 0;
+    } else if (!allPricesComplete || cached === undefined) {
+      // Fall back to direct product price query only if global price table wasn't complete
+      if (!allPricesComplete) {
+        const pids = await getPriceIds();
+        const priceRes = await bitoPost('/price/items/get-paging', {
+          page: 1,
+          limit: 10,
+          organization_id: ORG_ID,
+          product_id: productId,
+        }).catch(() => ({}));
+        for (const row of priceRes?.data?.data || []) {
+          const rpid = row.price_id || row.price?._id || '';
+          const amt = Number(row.amount || 0);
+          if (rpid === pids.tannarx) cost = amt;
+          else if (rpid === pids.sotuv) sell = amt;
+        }
+        if (cost > 0 || sell > 0) allPricesMap.set(productId, { cost, sell });
       }
-      if (needSupplier && !extraSupplier && srow.purchase_id) {
-        const purId = srow.purchase_id;
-        if (purchaseSupplierCache.has(purId)) {
-          extraSupplier = purchaseSupplierCache.get(purId);
-        } else {
-          try {
-            const pur = (await bitoGet(`/purchase/get-by-id/${purId}`)).data || {};
-            const sname = pur.supplier?.name || '';
-            purchaseSupplierCache.set(purId, sname);
-            extraSupplier = sname;
-          } catch {}
+    }
+
+    const wantStockQuery = (needCostFallback && cost === 0) || needSupplier;
+    if (wantStockQuery) {
+      const stockRes = await bitoPost('/product-stock/get-paging', {
+        page: 1,
+        limit: 5,
+        product_id: productId,
+      }).catch(() => ({}));
+      const stockRows = stockRes?.data?.data || [];
+      for (const srow of stockRows) {
+        if (cost === 0) {
+          const c = Number(srow.cost || srow.initial_cost || 0);
+          if (c > 0) cost = c;
+        }
+        if (needSupplier && !extraSupplier && srow.purchase_id) {
+          const purId = srow.purchase_id;
+          if (purchaseSupplierCache.has(purId)) {
+            extraSupplier = purchaseSupplierCache.get(purId);
+          } else {
+            try {
+              const pur = (await bitoGet(`/purchase/get-by-id/${purId}`)).data || {};
+              const sname = pur.supplier?.name || '';
+              purchaseSupplierCache.set(purId, sname);
+              extraSupplier = sname;
+            } catch {}
+          }
         }
       }
     }
   } catch {}
-  productDetailsCache.set(productId, { cost, sell, extraSupplier, supChecked: needSupplier, ts: Date.now() });
+
+  productDetailsCache.set(productId, {
+    cost,
+    sell,
+    extraSupplier,
+    supChecked: needSupplier || Boolean(cached?.supChecked),
+    costChecked: needCostFallback || Boolean(cached?.costChecked),
+    ts: Date.now(),
+  });
   return { cost, sell, extraSupplier };
 }
 
 export async function getProductPrices(productId) {
-  const { cost, sell } = await getProductPricesAndSupplier(productId, false);
+  const { cost, sell } = await getProductPricesAndSupplier(productId, false, true);
   return { cost, sell };
 }
 
-export async function getAllProductsCached() {
-  const now = Date.now();
-  if (productsCache.length && now - productsCacheTs < 600_000) return productsCache;
+async function fetchAllProductsFresh() {
   if (productsFetchPromise) return productsFetchPromise;
   productsFetchPromise = (async () => {
     try {
@@ -328,10 +500,7 @@ export async function getAllProductsCached() {
         );
         for (const b of rest) all.push(...b);
       }
-      for (const it of all) {
-        it._norm = normSearch(it.name || '');
-        it._bc = String(it.barcode || it.barcodes?.[0]?.barcode || '');
-      }
+      rebuildProductIndexes(all);
       productsCache = all;
       productsCacheTs = Date.now();
       return all;
@@ -340,6 +509,17 @@ export async function getAllProductsCached() {
     }
   })();
   return productsFetchPromise;
+}
+
+export async function getAllProductsCached(forceRefresh = false) {
+  const now = Date.now();
+  if (!forceRefresh && productsCache.length) {
+    if (now - productsCacheTs > 180_000 && !productsFetchPromise) {
+      fetchAllProductsFresh().catch(() => {});
+    }
+    return productsCache;
+  }
+  return fetchAllProductsFresh();
 }
 
 export function extractStock(item) {
@@ -399,22 +579,61 @@ export async function searchProducts(query, limit = 30) {
   if (!q) return [];
   const qn = normSearch(q);
   const all = await getAllProductsCached();
+
+  // Instant O(1) exact barcode / PLU match check first
+  const exactBc = productsByBarcode.get(q);
+  const exactPlu = /^\d+$/.test(q) ? productsByPlu.get(q) : null;
+
+  const qWords = qn.split(' ').filter((w) => w.length >= 2);
   const scored = [];
+  const seen = new Set();
+
+  if (exactBc) {
+    const id = exactBc._id || exactBc.id;
+    seen.add(id);
+    scored.push({ s: 6.5, it: exactBc });
+  }
+  if (exactPlu && !seen.has(exactPlu._id || exactPlu.id)) {
+    const id = exactPlu._id || exactPlu.id;
+    seen.add(id);
+    scored.push({ s: 6.0, it: exactPlu });
+  }
+
+  // Fast pass: substring / word-inclusion / partial barcode
   for (const it of all) {
-    const bc = it._bc ?? String(it.barcode || '');
-    if (q === bc) {
-      scored.push({ s: 6.0, it });
-    } else {
+    const id = it._id || it.id;
+    if (seen.has(id)) continue;
+    const bc = it._bc ?? '';
+    if (bc && (bc === q || (q.length >= 4 && bc.includes(q)))) {
+      seen.add(id);
+      scored.push({ s: bc === q ? 6.5 : 4.5, it });
+      continue;
+    }
+    const nameNorm = it._norm ?? normSearch(it.name || '');
+    if (nameNorm.includes(qn)) {
+      seen.add(id);
+      const sc = nameNorm === qn ? 5.2 : (nameNorm.startsWith(qn) ? 4.3 : 3.6);
+      scored.push({ s: sc, it });
+    } else if (qWords.length > 1 && qWords.every((w) => nameNorm.includes(w))) {
+      seen.add(id);
+      scored.push({ s: 3.1, it });
+    }
+  }
+
+  // Fuzzy fallback pass only if fast substring search found fewer than 6 hits
+  if (scored.length < 6 && qn.length >= 3) {
+    for (const it of all) {
+      const id = it._id || it.id;
+      if (seen.has(id)) continue;
       const nameNorm = it._norm ?? normSearch(it.name || '');
-      if (nameNorm.includes(qn)) {
-        const sc = nameNorm === qn ? 5.0 : (nameNorm.startsWith(qn) ? 4.2 : 3.6);
+      const sc = fuzzyMatchScore(qn, nameNorm);
+      if (sc > 0) {
+        seen.add(id);
         scored.push({ s: sc, it });
-      } else {
-        const sc = fuzzyMatchScore(qn, nameNorm);
-        if (sc > 0) scored.push({ s: sc, it });
       }
     }
   }
+
   scored.sort((a, b) => {
     const diff = b.s - a.s;
     if (Math.abs(diff) > 0.35) return diff;
@@ -424,12 +643,19 @@ export async function searchProducts(query, limit = 30) {
 }
 
 export async function findByBarcode(barcode) {
+  const clean = String(barcode || '').trim();
+  if (!clean) return null;
+  await getAllProductsCached();
+  const hit = productsByBarcode.get(clean);
+  if (hit) return hit;
   try {
-    const d = await bitoPost('/product/get-by-barcode', { barcode, organization_id: ORG_ID });
-    if (d?.data) return d.data;
+    const d = await bitoPost('/product/get-by-barcode', { barcode: clean, organization_id: ORG_ID });
+    if (d?.data) {
+      upsertCachedProduct(d.data);
+      return d.data;
+    }
   } catch {}
-  const all = await getAllProductsCached();
-  return all.find((it) => String(it.barcode || '') === barcode) || null;
+  return null;
 }
 
 export async function findByName(name, origName = '') {
@@ -578,25 +804,39 @@ export async function createProduct({ name, barcode = '', unitId, purchasePrice 
   if (categoryId) payload.category_id = categoryId;
   if (plu) payload.custom_fields = [{ _id: PLU_FIELD_ID, value: /^\d+$/.test(String(plu).trim()) ? Number(plu) : String(plu).trim() }];
 
+  let created;
   try {
-    return (await bitoPost('/product/create', payload)).data || {};
+    created = (await bitoPost('/product/create', payload)).data || {};
   } catch (e) {
     if (String(e.message).toLowerCase().includes('sku')) {
       payload.sku = await getNextSku();
-      return (await bitoPost('/product/create', payload)).data || {};
+      created = (await bitoPost('/product/create', payload)).data || {};
+    } else {
+      throw e;
     }
-    throw e;
   }
+  const cpid = created._id || created.id || '';
+  if (cpid) {
+    upsertCachedProduct(created);
+    allPricesMap.set(cpid, { cost: Number(purchasePrice || 0), sell: Number(sellingPrice || 0) });
+  }
+  return created;
 }
 
 export async function updateProduct(productId, { newName = null, newPlu = null, newBarcode = null, newCategoryId = null, newCost = null, newSell = null } = {}) {
   const cur = (await bitoGet(`/product/get-by-id/${productId}`)).data;
   if (!cur) throw new Error('Mahsulot Bito.uz da topilmadi');
 
-  const pids = (newCost !== null || newSell !== null) ? await getPriceIds() : {};
-  const curPrices = (newCost !== null || newSell !== null) ? await getProductPrices(productId) : { cost: 0, sell: 0 };
+  const updatingPrice = newCost !== null || newSell !== null;
+  const pids = updatingPrice ? await getPriceIds() : {};
+  const curPrices = updatingPrice ? await getProductPrices(productId) : { cost: 0, sell: 0 };
 
-  const orgs = (cur.organizations || []).map((o) => {
+  const cAmt = newCost !== null ? Number(newCost) : curPrices.cost;
+  const sAmt = newSell !== null ? Number(newSell) : curPrices.sell;
+
+  const orgList = Array.isArray(cur.organizations) ? [...cur.organizations] : [];
+  let seenMainOrg = false;
+  const orgs = orgList.map((o) => {
     const entry = {
       organization_id: o.organization_id,
       is_available: Boolean(o.is_available ?? true),
@@ -606,16 +846,33 @@ export async function updateProduct(productId, { newName = null, newPlu = null, 
       red_line: o.red_line || 0,
       standard: o.standard || 0,
     };
-    if ((newCost !== null || newSell !== null) && o.organization_id === ORG_ID) {
-      const pricesArr = [];
-      const cAmt = newCost !== null ? Number(newCost) : curPrices.cost;
-      const sAmt = newSell !== null ? Number(newSell) : curPrices.sell;
-      if (pids.tannarx && cAmt > 0) pricesArr.push({ price_id: pids.tannarx, amount: cAmt });
-      if (pids.sotuv && sAmt > 0) pricesArr.push({ price_id: pids.sotuv, amount: sAmt });
-      if (pricesArr.length) entry.prices = pricesArr;
+    if (o.organization_id === ORG_ID) {
+      seenMainOrg = true;
+      if (updatingPrice) {
+        const pricesArr = [];
+        if (pids.tannarx && (cAmt > 0 || newCost !== null)) pricesArr.push({ price_id: pids.tannarx, amount: cAmt });
+        if (pids.sotuv && (sAmt > 0 || newSell !== null)) pricesArr.push({ price_id: pids.sotuv, amount: sAmt });
+        if (pricesArr.length) entry.prices = pricesArr;
+      } else if (Array.isArray(o.prices) && o.prices.length) {
+        entry.prices = o.prices;
+      }
+    } else if (Array.isArray(o.prices) && o.prices.length) {
+      entry.prices = o.prices;
     }
     return entry;
   });
+
+  if (updatingPrice && !seenMainOrg && ORG_ID) {
+    const pricesArr = [];
+    if (pids.tannarx && (cAmt > 0 || newCost !== null)) pricesArr.push({ price_id: pids.tannarx, amount: cAmt });
+    if (pids.sotuv && (sAmt > 0 || newSell !== null)) pricesArr.push({ price_id: pids.sotuv, amount: sAmt });
+    orgs.push({
+      organization_id: ORG_ID,
+      is_available: true,
+      is_available_for_sale: true,
+      ...(pricesArr.length ? { prices: pricesArr } : {}),
+    });
+  }
 
   const barcodeVal = newBarcode !== null ? newBarcode : (cur.barcode || '');
   const barcodesVal = newBarcode !== null ? (newBarcode ? [{ barcode: newBarcode, is_active: true }] : []) : (cur.barcodes || []);
@@ -651,9 +908,20 @@ export async function updateProduct(productId, { newName = null, newPlu = null, 
 
   const res = (await bitoPut('/product/update', payload)).data || {};
   const refetched = (await bitoGet(`/product/get-by-id/${productId}`)).data || {};
-  invalidateProductsCache();
+  upsertCachedProduct(refetched);
+  if (updatingPrice) {
+    allPricesMap.set(productId, { cost: cAmt, sell: sAmt });
+    productDetailsCache.set(productId, {
+      cost: cAmt,
+      sell: sAmt,
+      extraSupplier: '',
+      supChecked: false,
+      costChecked: true,
+      ts: Date.now(),
+    });
+  }
   const pluSaved = newPlu !== null ? extractPlu(refetched) === String(newPlu).trim() : true;
-  return { res, pluSaved, refetched };
+  return { res, pluSaved, refetched, cost: cAmt, sell: sAmt };
 }
 
 export async function createSupplier(name, phone = '') {
@@ -728,7 +996,32 @@ export async function createPurchase({ items, supplierId = '', note = '0709 mbt'
     note: finalNote,
   };
 
-  return (await bitoPost('/purchase/create', payload)).data || {};
+  const res = (await bitoPost('/purchase/create', payload)).data || {};
+  for (const it of items) {
+    const pid = it.product_id;
+    productDetailsCache.delete(pid);
+    const prev = allPricesMap.get(pid) || { cost: 0, sell: 0 };
+    const newC = Number(it.cost || 0);
+    const newS = Number(it.selling_price || 0);
+    allPricesMap.set(pid, {
+      cost: newC > 0 ? Math.round(newC * ratio * 100) / 100 : prev.cost,
+      sell: newS > 0 ? newS : prev.sell,
+    });
+    const cachedProd = productsById.get(pid);
+    if (cachedProd) {
+      const addAmt = Number(it.amount || 0);
+      if (cachedProd._warehouses && typeof cachedProd._warehouses === 'object' && WAREHOUSE_ID && cachedProd._warehouses[WAREHOUSE_ID]) {
+        cachedProd._warehouses[WAREHOUSE_ID].amount = Number(cachedProd._warehouses[WAREHOUSE_ID].amount || 0) + addAmt;
+      } else if (Array.isArray(cachedProd.warehouses) && cachedProd.warehouses.length) {
+        const w = cachedProd.warehouses.find((x) => (x.warehouse_id || x.warehouse?._id) === WAREHOUSE_ID) || cachedProd.warehouses[0];
+        if (w) w.amount = Number(w.amount || 0) + addAmt;
+      } else {
+        cachedProd.amount = Number(cachedProd.amount || 0) + addAmt;
+      }
+    }
+  }
+  invalidateProductsCache(false);
+  return res;
 }
 
 function tashkentRange(period = 'today') {

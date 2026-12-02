@@ -82,20 +82,14 @@ export default function AddProductTab({ meta }: Props) {
     const seq = ++searchSeqRef.current;
     setSearching(true);
     try {
-      if (isBarcodeScan || (/^\d{4,}$/.test(q))) {
-        const byBc = await apiFetch<{ item: Product | null }>(`/api/products/by-barcode?code=${encodeURIComponent(q)}`);
-        if (seq !== searchSeqRef.current) return;
-        if (byBc.item) {
-          setMatches([byBc.item]);
-          selectProduct(byBc.item);
-          return;
-        }
-      }
       const res = await apiFetch<{ items: Product[] }>(`/api/products/search?q=${encodeURIComponent(q)}`);
       if (seq !== searchSeqRef.current) return;
       setMatches(res.items);
-      if (res.items.length === 1) selectProduct(res.items[0]);
-      else setSelectedExisting(null);
+      if (res.items.length === 1 || (isBarcodeScan && res.items.length > 0)) {
+        selectProduct(res.items[0]);
+      } else {
+        setSelectedExisting(null);
+      }
     } catch {
       // Ignore transient typing search error
     } finally {
@@ -113,7 +107,7 @@ export default function AddProductTab({ meta }: Props) {
       return;
     }
     if (q.length < 2) return;
-    const t = setTimeout(() => { findExisting(q); }, 220);
+    const t = setTimeout(() => { findExisting(q); }, 160);
     return () => clearTimeout(t);
   }, [searchQ, isNew]);
 
@@ -242,6 +236,7 @@ export default function AddProductTab({ meta }: Props) {
     }
   }
 
+  const qtyNum = parseFloat(qty) || 0;
   const costNum = parseFloat(cost) || 0;
   const totalQueueSum = queue.reduce((s, it) => s + it.quantity * it.purchase_price, 0);
 
@@ -387,6 +382,17 @@ export default function AddProductTab({ meta }: Props) {
             </div>
           </div>
 
+          {qtyNum > 0 && costNum > 0 && (
+            <div className="rounded-lg border border-zinc-200 dark:border-zinc-800 bg-zinc-50 dark:bg-zinc-950/60 px-3 py-2 flex items-center justify-between text-xs">
+              <span className="text-zinc-500 dark:text-zinc-400">
+                Jami summa ({qtyNum} × {fmt(costNum)}):
+              </span>
+              <span className="text-sm font-semibold text-zinc-900 dark:text-zinc-100">
+                {fmt(qtyNum * costNum)} so'm
+              </span>
+            </div>
+          )}
+
           {costNum > 0 && (
             <div className="flex flex-wrap gap-1.5">
               {[10, 15, 20, 25, 30].map((pct) => {
@@ -436,6 +442,7 @@ export default function AddProductTab({ meta }: Props) {
                     <div className="text-zinc-600 dark:text-zinc-400 mt-0.5">
                       {it.quantity} {it.unit_label}
                       {it.purchase_price > 0 ? ` • Kelish: ${fmt(it.purchase_price)}` : ''}
+                      {it.purchase_price > 0 && it.quantity > 0 ? ` • Jami: ${fmt(it.quantity * it.purchase_price)} so'm` : ''}
                       {it.selling_price > 0 ? ` • Sotish: ${fmt(it.selling_price)}` : ''}
                       {it.barcode ? ` • ${it.barcode}` : ''}
                     </div>

@@ -8,6 +8,19 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    id: '2026-12-02-0820',
+    version: 'v1.9',
+    commit: 'latest',
+    datetime: '2026-12-02 08:20',
+    items: [
+      'Qidiruv va shtrix-kod skaner qidiruvi tezlashtirildi (xotiradagi indeks, global narxlar keshi va chiroq tugmasi)',
+      'Nakladnoyda har bir mahsulot kartasiga "Ombordan qidirish" va kamera skaneri orqali aniq tovarni topish qo\'shildi',
+      'Ombor bo\'limida mahsulotni tahrirlash oynasida Kelish va Sotish narxlarini o\'zgartirish qo\'shildi',
+      'Qo\'shish va Nakladnoy bo\'limlarida mahsulotning jami summasi (Miqdor × Kelish narxi) avtomatik chiqadigan bo\'ldi',
+      'Chatbot birdaniga bir nechta mahsulot qo\'shish va narx/tahrirlashda har bir mahsulot uchun alohida tasdiq so\'raydigan bo\'ldi',
+    ],
+  },
+  {
     id: '2026-12-01-0320',
     version: 'v1.8',
     commit: 'latest',

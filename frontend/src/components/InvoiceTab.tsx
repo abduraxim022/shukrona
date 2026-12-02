@@ -1,7 +1,7 @@
-import { useState } from 'react';
-import { Camera, CheckCircle2, FileImage, Trash2, Upload, X } from 'lucide-react';
+import { useEffect, useRef, useState } from 'react';
+import { Camera, CheckCircle2, FileImage, Search, Trash2, Upload, X } from 'lucide-react';
 import { apiFetch, fmt } from '../api';
-import type { InvoiceItem, MetaData } from '../api';
+import type { InvoiceItem, MetaData, Product } from '../api';
 import { Badge } from './ui/badge';
 import { Button } from './ui/button';
 import { Card, CardContent } from './ui/card';
@@ -23,10 +23,88 @@ export default function InvoiceTab({ meta }: Props) {
   const [submitting, setSubmitting] = useState(false);
   const [resultMsg, setResultMsg] = useState('');
   const [resultOk, setResultOk] = useState(true);
-  const [scanIdx, setScanIdx] = useState<number | null>(null);
+  const [scanTarget, setScanTarget] = useState<{ idx: number; mode: 'barcode' | 'match' } | null>(null);
+  const [matchOpenIdx, setMatchOpenIdx] = useState<number | null>(null);
+  const [matchQ, setMatchQ] = useState('');
+  const [matchResults, setMatchResults] = useState<Product[]>([]);
+  const [matchLoading, setMatchLoading] = useState(false);
+  const matchSeqRef = useRef(0);
+
+  async function runWarehouseSearch(q: string) {
+    const clean = q.trim();
+    if (!clean) {
+      setMatchResults([]);
+      return;
+    }
+    const seq = ++matchSeqRef.current;
+    setMatchLoading(true);
+    try {
+      const res = await apiFetch<{ items: Product[] }>(`/api/products/search?q=${encodeURIComponent(clean)}`);
+      if (seq === matchSeqRef.current) setMatchResults(res.items);
+    } catch {
+      if (seq === matchSeqRef.current) setMatchResults([]);
+    } finally {
+      if (seq === matchSeqRef.current) setMatchLoading(false);
+    }
+  }
+
+  useEffect(() => {
+    if (matchOpenIdx === null) return;
+    const clean = matchQ.trim();
+    if (!clean) {
+      setMatchResults([]);
+      return;
+    }
+    const t = setTimeout(() => {
+      runWarehouseSearch(clean);
+    }, 220);
+    return () => clearTimeout(t);
+  }, [matchQ, matchOpenIdx]);
+
+  function openMatchSearch(idx: number) {
+    if (matchOpenIdx === idx) {
+      setMatchOpenIdx(null);
+      return;
+    }
+    const initial = items[idx]?.ai_name || items[idx]?.original_name || items[idx]?.barcode || '';
+    setMatchOpenIdx(idx);
+    setMatchQ(initial);
+    if (initial.trim()) runWarehouseSearch(initial);
+  }
+
+  function applyWarehouseMatch(idx: number, p: Product) {
+    setItems((prev) =>
+      prev.map((it, i) => {
+        if (i !== idx) return it;
+        const cand = {
+          id: p.id,
+          name: p.name,
+          stock: p.stock,
+          unit: p.unit,
+          cost: p.cost,
+          sell: p.sell,
+          barcode: p.barcode,
+        };
+        const exists = it.candidates.some((c) => c.id === p.id);
+        return {
+          ...it,
+          is_new: false,
+          matched_id: p.id,
+          matched_name: p.name,
+          matched_stock: p.stock,
+          barcode: it.barcode || p.barcode || '',
+          purchase_price: it.purchase_price > 0 ? it.purchase_price : p.cost,
+          selling_price: it.selling_price > 0 ? it.selling_price : p.sell,
+          candidates: exists ? it.candidates : [cand, ...it.candidates],
+        };
+      })
+    );
+    setMatchOpenIdx(null);
+  }
 
   async function handleFile(e: React.ChangeEvent<HTMLInputElement>) {
     const file = e.target.files?.[0];
+    e.target.value = '';
     if (!file) return;
     setAnalyzing(true);
     setResultMsg('');
@@ -174,7 +252,19 @@ export default function InvoiceTab({ meta }: Props) {
                   </div>
 
                   <div>
-                    <label className="text-xs font-medium text-zinc-500 mb-1 block">Ombordagi mos mahsulot</label>
+                    <div className="flex items-center justify-between mb-1">
+                      <label className="text-xs font-medium text-zinc-500 dark:text-zinc-400">Ombordagi mos mahsulot</label>
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="sm"
+                        className="h-6 px-2 text-xs"
+                        onClick={() => openMatchSearch(idx)}
+                      >
+                        <Search className="h-3 w-3" />
+                        <span>{matchOpenIdx === idx ? 'Yopish' : 'Ombordan qidirish'}</span>
+                      </Button>
+                    </div>
                     <Select
                       value={it.is_new ? '__new__' : it.matched_id}
                       onChange={(e) => {
@@ -194,11 +284,57 @@ export default function InvoiceTab({ meta }: Props) {
                     >
                       {it.candidates.map((c) => (
                         <option key={c.id} value={c.id}>
-                          {c.name} (qoldiq: {c.stock} {c.unit})
+                          {c.name} (qoldiq: {c.stock} {c.unit}{c.sell ? `, ${fmt(c.sell)} so'm` : ''})
                         </option>
                       ))}
                       <option value="__new__">Yangi mahsulot sifatida yaratish</option>
                     </Select>
+
+                    {matchOpenIdx === idx && (
+                      <div className="mt-2 rounded-lg border border-zinc-200 dark:border-zinc-800 bg-zinc-50 dark:bg-zinc-950/60 p-2 flex flex-col gap-1.5">
+                        <div className="flex gap-1.5">
+                          <Input
+                            placeholder="Ombordan aniq mahsulot nomi yoki shtrix-kod..."
+                            value={matchQ}
+                            onChange={(e) => setMatchQ(e.target.value)}
+                            onKeyDown={(e) => e.key === 'Enter' && runWarehouseSearch(matchQ)}
+                          />
+                          <Button
+                            type="button"
+                            variant="outline"
+                            size="icon"
+                            onClick={() => setScanTarget({ idx, mode: 'match' })}
+                            title="Shtrix-kod orqali topish"
+                          >
+                            <Camera className="h-4 w-4" />
+                          </Button>
+                        </div>
+                        {matchLoading && <span className="text-xs text-zinc-400 px-1">Qidirilmoqda...</span>}
+                        {!matchLoading && matchQ.trim() && !matchResults.length && (
+                          <span className="text-xs text-zinc-500 dark:text-zinc-400 px-1">Mos mahsulot topilmadi.</span>
+                        )}
+                        {!matchLoading && matchResults.length > 0 && (
+                          <div className="flex flex-col gap-1 max-h-44 overflow-y-auto">
+                            {matchResults.map((p) => (
+                              <button
+                                key={p.id}
+                                type="button"
+                                onClick={() => applyWarehouseMatch(idx, p)}
+                                className="text-left rounded-md px-2.5 py-1.5 text-xs bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 hover:bg-zinc-100 dark:hover:bg-zinc-800 cursor-pointer flex items-center justify-between gap-2"
+                              >
+                                <div className="min-w-0">
+                                  <div className="font-medium text-zinc-900 dark:text-zinc-100 truncate">{p.name}</div>
+                                  <div className="text-[11px] text-zinc-500 dark:text-zinc-400">
+                                    {p.cost > 0 ? `Kelish: ${fmt(p.cost)}` : ''}{p.sell > 0 ? `${p.cost > 0 ? ' • ' : ''}Sotish: ${fmt(p.sell)}` : ''}
+                                  </div>
+                                </div>
+                                <span className="text-zinc-500 dark:text-zinc-400 shrink-0">{p.stock} {p.unit}</span>
+                              </button>
+                            ))}
+                          </div>
+                        )}
+                      </div>
+                    )}
                   </div>
 
                   <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
@@ -240,6 +376,17 @@ export default function InvoiceTab({ meta }: Props) {
                     </div>
                   </div>
 
+                  {it.quantity > 0 && it.purchase_price > 0 && (
+                    <div className="flex items-center justify-between rounded-lg bg-zinc-50 dark:bg-zinc-950/60 border border-zinc-200 dark:border-zinc-800 px-2.5 py-1.5 text-xs">
+                      <span className="text-zinc-500 dark:text-zinc-400">
+                        Jami ({it.quantity} × {fmt(it.purchase_price)}):
+                      </span>
+                      <span className="font-semibold text-zinc-900 dark:text-zinc-100">
+                        {fmt(it.quantity * it.purchase_price)} so'm
+                      </span>
+                    </div>
+                  )}
+
                   {it.purchase_price > 0 && (
                     <div className="flex flex-wrap gap-1.5">
                       {[10, 15, 20, 25, 30].map((pct) => {
@@ -268,7 +415,7 @@ export default function InvoiceTab({ meta }: Props) {
                             value={it.barcode}
                             onChange={(e) => updateItem(idx, { barcode: e.target.value })}
                           />
-                          <Button variant="outline" size="icon" onClick={() => setScanIdx(idx)}>
+                          <Button variant="outline" size="icon" onClick={() => setScanTarget({ idx, mode: 'barcode' })}>
                             <Camera className="h-4 w-4" />
                           </Button>
                         </div>
@@ -332,12 +479,18 @@ export default function InvoiceTab({ meta }: Props) {
         </Card>
       )}
 
-      {scanIdx !== null && (
+      {scanTarget !== null && (
         <BarcodeScannerModal
-          onClose={() => setScanIdx(null)}
+          onClose={() => setScanTarget(null)}
           onDetected={(code) => {
-            updateItem(scanIdx, { barcode: code });
-            setScanIdx(null);
+            if (scanTarget.mode === 'barcode') {
+              updateItem(scanTarget.idx, { barcode: code });
+            } else {
+              setMatchOpenIdx(scanTarget.idx);
+              setMatchQ(code);
+              runWarehouseSearch(code);
+            }
+            setScanTarget(null);
           }}
         />
       )}

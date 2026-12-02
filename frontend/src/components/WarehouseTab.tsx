@@ -34,6 +34,8 @@ export default function WarehouseTab({ meta, onRefreshMeta }: Props) {
   const [edPlu, setEdPlu] = useState('');
   const [edBarcode, setEdBarcode] = useState('');
   const [edCat, setEdCat] = useState('');
+  const [edCost, setEdCost] = useState('');
+  const [edSell, setEdSell] = useState('');
   const [saving, setSaving] = useState(false);
   const searchSeqRef = useRef(0);
 
@@ -71,7 +73,7 @@ export default function WarehouseTab({ meta, onRefreshMeta }: Props) {
     if (q.length < 2) return;
     const timer = setTimeout(() => {
       runSearch(q);
-    }, 350);
+    }, 240);
     return () => clearTimeout(timer);
   }, [query, mode]);
 
@@ -133,13 +135,19 @@ export default function WarehouseTab({ meta, onRefreshMeta }: Props) {
     setEdPlu(p.plu);
     setEdBarcode(p.barcode);
     setEdCat(p.category_id);
+    setEdCost(p.cost > 0 ? String(p.cost) : '');
+    setEdSell(p.sell > 0 ? String(p.sell) : '');
   }
 
   async function saveEdit() {
     if (!editing) return;
     setSaving(true);
+    const origCostStr = editing.cost > 0 ? String(editing.cost) : '';
+    const origSellStr = editing.sell > 0 ? String(editing.sell) : '';
+    const costChanged = edCost.trim() !== origCostStr;
+    const sellChanged = edSell.trim() !== origSellStr;
     try {
-      const res = await apiFetch<{ ok: boolean; plu_saved: boolean }>('/api/products/update', {
+      const res = await apiFetch<{ ok: boolean; plu_saved: boolean; cost?: number; sell?: number }>('/api/products/update', {
         method: 'POST',
         body: JSON.stringify({
           product_id: editing.id,
@@ -147,6 +155,8 @@ export default function WarehouseTab({ meta, onRefreshMeta }: Props) {
           new_plu: edPlu.trim() !== editing.plu ? edPlu.trim() : null,
           new_barcode: edBarcode.trim(),
           new_category_id: edCat || null,
+          new_cost: costChanged ? (edCost.trim() === '' ? 0 : (parseFloat(edCost) || 0)) : null,
+          new_sell: sellChanged ? (edSell.trim() === '' ? 0 : (parseFloat(edSell) || 0)) : null,
         }),
       });
       setItems((prev) =>
@@ -159,12 +169,14 @@ export default function WarehouseTab({ meta, onRefreshMeta }: Props) {
                 barcode: edBarcode.trim(),
                 category_id: edCat,
                 category_name: meta.categories.find((c) => c.id === edCat)?.name || it.category_name,
+                cost: costChanged ? (res.cost ?? (parseFloat(edCost) || 0)) : it.cost,
+                sell: sellChanged ? (res.sell ?? (parseFloat(edSell) || 0)) : it.sell,
               }
             : it
         )
       );
       if (!res.plu_saved) {
-        alert("Nom va shtrix-kod saqlandi, lekin Bito API mavjud mahsulot PLU sini yangilashga ruxsat bermadi.");
+        alert("Ma'lumotlar saqlandi, lekin Bito API mavjud mahsulot PLU sini yangilashga ruxsat bermadi.");
       }
       setEditing(null);
       onRefreshMeta();
@@ -434,6 +446,38 @@ export default function WarehouseTab({ meta, onRefreshMeta }: Props) {
                 searchPlaceholder="Kategoriya qidirish..."
               />
             </div>
+            <div className="grid grid-cols-2 gap-2">
+              <div>
+                <label className="text-xs font-medium text-zinc-500 dark:text-zinc-400 mb-1 block">Kelish narxi (so'm)</label>
+                <Input
+                  type="number"
+                  placeholder="0"
+                  value={edCost}
+                  onChange={(e) => setEdCost(e.target.value)}
+                />
+              </div>
+              <div>
+                <label className="text-xs font-medium text-zinc-500 dark:text-zinc-400 mb-1 block">Sotish narxi (so'm)</label>
+                <Input
+                  type="number"
+                  placeholder="0"
+                  value={edSell}
+                  onChange={(e) => setEdSell(e.target.value)}
+                />
+              </div>
+            </div>
+            {(parseFloat(edCost) || 0) > 0 && (
+              <div className="flex flex-wrap gap-1.5">
+                {[10, 15, 20, 25, 30].map((pct) => {
+                  const v = Math.round(((parseFloat(edCost) || 0) * (1 + pct / 100)) / 100) * 100;
+                  return (
+                    <Button key={pct} type="button" variant="outline" size="sm" onClick={() => setEdSell(String(v))}>
+                      +{pct}% ({fmt(v)})
+                    </Button>
+                  );
+                })}
+              </div>
+            )}
             <div className="flex justify-end gap-2 pt-2">
               <Button variant="outline" onClick={() => setEditing(null)}>Bekor qilish</Button>
               <Button onClick={saveEdit} disabled={saving}>{saving ? 'Saqlanmoqda...' : 'Saqlash'}</Button>

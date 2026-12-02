@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { Html5Qrcode, Html5QrcodeSupportedFormats } from 'html5-qrcode';
-import { Camera, ImagePlus, X } from 'lucide-react';
+import { Camera, Flashlight, ImagePlus, X } from 'lucide-react';
 import { apiFetch } from '../api';
 import { Button } from './ui/button';
 
@@ -25,8 +25,13 @@ const BARCODE_FORMATS = [
 export default function BarcodeScannerModal({ onDetected, onClose }: Props) {
   const [error, setError] = useState('');
   const [busyImg, setBusyImg] = useState(false);
+  const [torchSupported, setTorchSupported] = useState(false);
+  const [torchOn, setTorchOn] = useState(false);
   const scannerRef = useRef<Html5Qrcode | null>(null);
+  const trackRef = useRef<MediaStreamTrack | null>(null);
   const doneRef = useRef(false);
+  const onDetectedRef = useRef(onDetected);
+  onDetectedRef.current = onDetected;
 
   useEffect(() => {
     const id = 'qr-reader-box';
@@ -43,17 +48,29 @@ export default function BarcodeScannerModal({ onDetected, onClose }: Props) {
       : { facingMode: 'environment' };
 
     const scanCfg = {
-      fps: 25,
-      disableFlip: true,
+      fps: 30,
       qrbox: (w: number, h: number) => ({
-        width: Math.min(310, Math.max(200, w - 36)),
-        height: Math.min(130, Math.max(90, Math.floor(h * 0.42))),
+        width: Math.min(340, Math.max(220, Math.floor(w * 0.9))),
+        height: Math.min(180, Math.max(110, Math.floor(h * 0.48))),
       }),
       videoConstraints: {
         ...(typeof cameraConfig === 'object' ? cameraConfig : {}),
         width: { ideal: 1280 },
         height: { ideal: 720 },
       },
+    };
+
+    const captureTrackMeta = () => {
+      try {
+        const video = document.querySelector(`#${id} video`) as HTMLVideoElement | null;
+        const track = (video?.srcObject as MediaStream | null)?.getVideoTracks()?.[0] || null;
+        trackRef.current = track;
+        const devId = track?.getSettings?.()?.deviceId;
+        if (devId) localStorage.setItem(CAM_ID_KEY, devId);
+        const caps = (track as any)?.getCapabilities?.();
+        if (caps?.torch) setTorchSupported(true);
+        (track as any)?.applyConstraints?.({ advanced: [{ focusMode: 'continuous' }] }).catch(() => {});
+      } catch {}
     };
 
     const startWithConfig = (cfg: string | MediaTrackConstraints) =>
@@ -65,32 +82,20 @@ export default function BarcodeScannerModal({ onDetected, onClose }: Props) {
           const clean = decodedText.trim();
           if (clean) {
             doneRef.current = true;
-            try {
-              const video = document.querySelector(`#${id} video`) as HTMLVideoElement | null;
-              const track = (video?.srcObject as MediaStream | null)?.getVideoTracks()?.[0];
-              const devId = track?.getSettings?.()?.deviceId;
-              if (devId) localStorage.setItem(CAM_ID_KEY, devId);
-            } catch {}
-            qr.stop().catch(() => {}).finally(() => onDetected(clean));
+            captureTrackMeta();
+            qr.stop().catch(() => {});
+            onDetectedRef.current(clean);
           }
         },
         () => {}
       );
 
     startWithConfig(cameraConfig)
-      .then(() => {
-        try {
-          const video = document.querySelector(`#${id} video`) as HTMLVideoElement | null;
-          const track = (video?.srcObject as MediaStream | null)?.getVideoTracks()?.[0];
-          const devId = track?.getSettings?.()?.deviceId;
-          if (devId) localStorage.setItem(CAM_ID_KEY, devId);
-          (track as any)?.applyConstraints?.({ advanced: [{ focusMode: 'continuous' }] }).catch(() => {});
-        } catch {}
-      })
+      .then(captureTrackMeta)
       .catch(() => {
         if (savedCamId) {
           localStorage.removeItem(CAM_ID_KEY);
-          return startWithConfig({ facingMode: 'environment' });
+          return startWithConfig({ facingMode: 'environment' }).then(captureTrackMeta);
         }
         setError(
           "Kameraga ruxsat berilmadi. Doimiy ruxsat uchun brauzer manzil qatoridan Kamera -> Ruxsat berish (Allow) ni tanlang yoki pastdan rasm yuklang."
@@ -104,8 +109,19 @@ export default function BarcodeScannerModal({ onDetected, onClose }: Props) {
       if (scannerRef.current?.isScanning) {
         scannerRef.current.stop().catch(() => {});
       }
+      trackRef.current = null;
     };
-  }, [onDetected]);
+  }, []);
+
+  async function toggleTorch() {
+    const track = trackRef.current as any;
+    if (!track?.applyConstraints) return;
+    const next = !torchOn;
+    try {
+      await track.applyConstraints({ advanced: [{ torch: next }] });
+      setTorchOn(next);
+    } catch {}
+  }
 
   async function handlePhotoFallback(e: React.ChangeEvent<HTMLInputElement>) {
     const file = e.target.files?.[0];
@@ -145,9 +161,16 @@ export default function BarcodeScannerModal({ onDetected, onClose }: Props) {
             <Camera className="h-4 w-4 text-zinc-700 dark:text-zinc-300" />
             <span>Shtrix-kod skaneri</span>
           </div>
-          <Button variant="ghost" size="sm" onClick={onClose}>
-            <X className="h-4 w-4" />
-          </Button>
+          <div className="flex items-center gap-1">
+            {torchSupported && (
+              <Button variant={torchOn ? 'default' : 'ghost'} size="sm" onClick={toggleTorch} title="Chiroq">
+                <Flashlight className="h-4 w-4" />
+              </Button>
+            )}
+            <Button variant="ghost" size="sm" onClick={onClose}>
+              <X className="h-4 w-4" />
+            </Button>
+          </div>
         </div>
 
         <div id="qr-reader-box" className="w-full min-h-[240px] rounded-xl overflow-hidden bg-zinc-950" />

@@ -1,5 +1,5 @@
 import { useRef, useState } from 'react';
-import { AlertTriangle, Bot, Check, Loader2, Send, SkipForward, X } from 'lucide-react';
+import { AlertTriangle, Bot, Check, CheckCheck, Loader2, Send, SkipForward, X } from 'lucide-react';
 import { apiFetch, fmt } from '../api';
 import type { ChatAddDraft, ChatConfirm, ChatMessage, MetaData, Product, SalesReport } from '../api';
 import { Badge } from './ui/badge';
@@ -15,12 +15,12 @@ export default function ChatbotTab({ meta }: Props) {
   const [messages, setMessages] = useState<ChatMessage[]>([
     {
       role: 'bot',
-      text: "Salom. Ombordagi qoldiq, narx, PLU, qo'shish, o'chirish, nom yoki kategoriya o'zgartirish — xohlagan buyrug'ingizni yozing. Har bir o'zgartirishdan oldin ruxsat so'rayman.",
+      text: "Salom. Ombordagi qoldiq, narx, PLU, birdaniga bir nechta mahsulot qo'shish yoki narx/nom o'zgartirish — xohlagan buyrug'ingizni yozing. Har bir mahsulot uchun alohida tasdiq so'rayman.",
     },
   ]);
   const [input, setInput] = useState('');
   const [sending, setSending] = useState(false);
-  const [busyIdx, setBusyIdx] = useState<number | null>(null);
+  const [busyKey, setBusyKey] = useState<string | null>(null);
   const [lastProd, setLastProd] = useState<Product | null>(null);
   const endRef = useRef<HTMLDivElement>(null);
 
@@ -43,21 +43,25 @@ export default function ChatbotTab({ meta }: Props) {
         products?: Product[];
         last_product?: Product;
         confirm?: ChatConfirm;
+        confirms?: ChatConfirm[];
         add_draft?: ChatAddDraft;
+        add_drafts?: ChatAddDraft[];
         report?: SalesReport;
       }>('/api/chat', {
         method: 'POST',
         body: JSON.stringify({ message: txt, history, last_product: lastProd }),
       });
       if (res.last_product) setLastProd(res.last_product);
+      const confirms = res.confirms?.length ? res.confirms : (res.confirm ? [res.confirm] : undefined);
+      const addDrafts = res.add_drafts?.length ? res.add_drafts : (res.add_draft ? [res.add_draft] : undefined);
       setMessages((prev) => [
         ...prev,
         {
           role: 'bot',
           text: res.reply,
           products: res.products,
-          confirm: res.confirm,
-          add_draft: res.add_draft,
+          confirms,
+          add_drafts: addDrafts,
           report: res.report,
         },
       ]);
@@ -71,68 +75,85 @@ export default function ChatbotTab({ meta }: Props) {
   }
 
   async function handleConfirm(msgIdx: number, confirmId: string, approve: boolean) {
-    setBusyIdx(msgIdx);
+    setBusyKey(confirmId);
     try {
       const res = await apiFetch<{ reply: string }>('/api/chat/confirm', {
         method: 'POST',
         body: JSON.stringify({ confirm_id: confirmId, approve }),
       });
       setMessages((prev) =>
-        prev.map((m, i) =>
-          i === msgIdx && m.confirm
-            ? { ...m, confirm: { ...m.confirm, resolved: res.reply } }
-            : m
-        )
+        prev.map((m, i) => {
+          if (i !== msgIdx) return m;
+          const list = m.confirms || (m.confirm ? [m.confirm] : []);
+          return {
+            ...m,
+            confirms: list.map((c) => (c.id === confirmId ? { ...c, resolved: res.reply } : c)),
+          };
+        })
       );
     } catch (e: any) {
       alert(e.message);
     } finally {
-      setBusyIdx(null);
+      setBusyKey(null);
     }
   }
 
-  function updateDraft(msgIdx: number, patch: Partial<ChatAddDraft>) {
+  async function handleConfirmAll(msgIdx: number, list: ChatConfirm[]) {
+    const pending = list.filter((c) => !c.resolved);
+    for (const c of pending) {
+      await handleConfirm(msgIdx, c.id, true);
+    }
+  }
+
+  function updateDraft(msgIdx: number, draftIdx: number, patch: Partial<ChatAddDraft>) {
     setMessages((prev) =>
-      prev.map((m, i) =>
-        i === msgIdx && m.add_draft ? { ...m, add_draft: { ...m.add_draft, ...patch } } : m
-      )
+      prev.map((m, i) => {
+        if (i !== msgIdx) return m;
+        const list = m.add_drafts || (m.add_draft ? [m.add_draft] : []);
+        return {
+          ...m,
+          add_drafts: list.map((d, j) => (j === draftIdx ? { ...d, ...patch } : d)),
+        };
+      })
     );
   }
 
-  function skipDraftField(msgIdx: number, field: keyof ChatAddDraft['missing']) {
+  function skipDraftField(msgIdx: number, draftIdx: number, field: keyof ChatAddDraft['missing']) {
     setMessages((prev) =>
-      prev.map((m, i) =>
-        i === msgIdx && m.add_draft
-          ? {
-              ...m,
-              add_draft: {
-                ...m.add_draft,
-                missing: { ...m.add_draft.missing, [field]: false },
-              },
-            }
-          : m
-      )
+      prev.map((m, i) => {
+        if (i !== msgIdx) return m;
+        const list = m.add_drafts || (m.add_draft ? [m.add_draft] : []);
+        return {
+          ...m,
+          add_drafts: list.map((d, j) =>
+            j === draftIdx ? { ...d, missing: { ...d.missing, [field]: false } } : d
+          ),
+        };
+      })
     );
   }
 
-  async function submitDraft(msgIdx: number, approve: boolean) {
-    const draft = messages[msgIdx]?.add_draft;
+  async function submitDraft(msgIdx: number, draftIdx: number, approve: boolean) {
+    const m = messages[msgIdx];
+    const list = m?.add_drafts || (m?.add_draft ? [m.add_draft] : []);
+    const draft = list[draftIdx];
     if (!draft) return;
     if (!approve) {
-      updateDraft(msgIdx, { resolved: 'Bekor qilindi.' });
+      updateDraft(msgIdx, draftIdx, { resolved: 'Bekor qilindi.' });
       return;
     }
-    setBusyIdx(msgIdx);
+    const key = `draft-${msgIdx}-${draftIdx}`;
+    setBusyKey(key);
     try {
       const res = await apiFetch<{ reply: string }>('/api/chat/confirm', {
         method: 'POST',
         body: JSON.stringify({ direct_add: draft }),
       });
-      updateDraft(msgIdx, { resolved: res.reply });
+      updateDraft(msgIdx, draftIdx, { resolved: res.reply });
     } catch (e: any) {
       alert(e.message);
     } finally {
-      setBusyIdx(null);
+      setBusyKey(null);
     }
   }
 
@@ -140,7 +161,9 @@ export default function ChatbotTab({ meta }: Props) {
     <div className="flex-1 min-h-0 flex flex-col gap-2.5">
       <div className="flex-1 min-h-0 overflow-y-auto rounded-xl border border-zinc-200 dark:border-zinc-800 bg-zinc-50 dark:bg-zinc-900/50 p-3 flex flex-col gap-2.5">
         {messages.map((m, idx) => {
-          const isBusy = busyIdx === idx;
+          const draftList = m.add_drafts || (m.add_draft ? [m.add_draft] : []);
+          const confirmList = m.confirms || (m.confirm ? [m.confirm] : []);
+          const unresolvedConfirms = confirmList.filter((c) => !c.resolved);
           return (
             <div
               key={idx}
@@ -213,176 +236,212 @@ export default function ChatbotTab({ meta }: Props) {
                 </div>
               )}
 
-              {/* Interactive partial/missing fields wizard for add_stock */}
-              {m.add_draft && (
-                <div className="mt-2.5 rounded-lg border border-zinc-200 dark:border-zinc-800 bg-zinc-50 dark:bg-zinc-950/60 p-3 text-zinc-900 dark:text-zinc-100 flex flex-col gap-2.5">
-                  <div className="flex flex-wrap gap-1">
-                    <Badge variant="success">{m.add_draft.name} (+{m.add_draft.qty} {m.add_draft.unit})</Badge>
-                    {!m.add_draft.missing.supplier && (
-                      <Badge variant="outline">Taminotchi: {m.add_draft.sup_name}</Badge>
-                    )}
-                    {!m.add_draft.missing.category && (
-                      <Badge variant="outline">Kategoriya: {m.add_draft.cat_name}</Badge>
-                    )}
-                  </div>
-
-                  {m.add_draft.resolved ? (
-                    <div className="text-xs font-semibold text-emerald-700 dark:text-emerald-400">{m.add_draft.resolved}</div>
-                  ) : (
-                    <>
-                      {m.add_draft.missing.cost && (
-                        <div>
-                          <div className="flex items-center justify-between mb-1">
-                            <span className="text-xs font-medium text-zinc-600 dark:text-zinc-400">Kelish narxi (so'm)</span>
-                            <button
-                              type="button"
-                              onClick={() => skipDraftField(idx, 'cost')}
-                              className="inline-flex items-center gap-1 text-[11px] text-zinc-500 dark:text-zinc-400 hover:text-zinc-900 dark:hover:text-zinc-100 cursor-pointer"
-                            >
-                              <SkipForward className="h-3 w-3" /> O'tkazib yuborish
-                            </button>
-                          </div>
-                          <Input
-                            type="number"
-                            placeholder="Narxni kiriting..."
-                            value={m.add_draft.cost || ''}
-                            onChange={(e) => updateDraft(idx, { cost: e.target.value === '' ? 0 : (parseFloat(e.target.value) || 0) })}
-                          />
-                        </div>
-                      )}
-
-                      {m.add_draft.missing.sell && (
-                        <div className="flex flex-col gap-1.5">
-                          <div className="flex items-center justify-between">
-                            <span className="text-xs font-medium text-zinc-600 dark:text-zinc-400">Sotish narxi (so'm)</span>
-                            <button
-                              type="button"
-                              onClick={() => skipDraftField(idx, 'sell')}
-                              className="inline-flex items-center gap-1 text-[11px] text-zinc-500 dark:text-zinc-400 hover:text-zinc-900 dark:hover:text-zinc-100 cursor-pointer"
-                            >
-                              <SkipForward className="h-3 w-3" /> O'tkazib yuborish
-                            </button>
-                          </div>
-                          <Input
-                            type="number"
-                            placeholder="Narxni kiriting..."
-                            value={m.add_draft.sell || ''}
-                            onChange={(e) => updateDraft(idx, { sell: e.target.value === '' ? 0 : (parseFloat(e.target.value) || 0) })}
-                          />
-                          {m.add_draft.cost > 0 && (
-                            <div className="flex flex-wrap gap-1">
-                              {[10, 15, 20, 25, 30].map((pct) => {
-                                const v = Math.round((m.add_draft!.cost * (1 + pct / 100)) / 100) * 100;
-                                return (
-                                  <Button
-                                    key={pct}
-                                    variant="outline"
-                                    size="sm"
-                                    className="h-7 px-2 text-xs"
-                                    onClick={() => updateDraft(idx, { sell: v })}
-                                  >
-                                    +{pct}% ({fmt(v)})
-                                  </Button>
-                                );
-                              })}
-                            </div>
+              {/* Interactive partial/missing fields wizards for add_stock (supports 1 or multiple) */}
+              {draftList.length > 0 && (
+                <div className="mt-2.5 flex flex-col gap-2.5">
+                  {draftList.map((draft, dIdx) => {
+                    const isDraftBusy = busyKey === `draft-${idx}-${dIdx}`;
+                    return (
+                      <div key={dIdx} className="rounded-lg border border-zinc-200 dark:border-zinc-800 bg-zinc-50 dark:bg-zinc-950/60 p-3 text-zinc-900 dark:text-zinc-100 flex flex-col gap-2.5">
+                        <div className="flex flex-wrap gap-1">
+                          <Badge variant="success">{draft.name} (+{draft.qty} {draft.unit})</Badge>
+                          {!draft.missing.supplier && (
+                            <Badge variant="outline">Taminotchi: {draft.sup_name}</Badge>
+                          )}
+                          {!draft.missing.category && (
+                            <Badge variant="outline">Kategoriya: {draft.cat_name}</Badge>
                           )}
                         </div>
-                      )}
 
-                      {m.add_draft.missing.supplier && (
-                        <div>
-                          <div className="flex items-center justify-between mb-1">
-                            <span className="text-xs font-medium text-zinc-600 dark:text-zinc-400">Taminotchi</span>
-                            <button
-                              type="button"
-                              onClick={() => skipDraftField(idx, 'supplier')}
-                              className="inline-flex items-center gap-1 text-[11px] text-zinc-500 dark:text-zinc-400 hover:text-zinc-900 dark:hover:text-zinc-100 cursor-pointer"
-                            >
-                              <SkipForward className="h-3 w-3" /> O'tkazib yuborish
-                            </button>
-                          </div>
-                          <SearchSelect
-                            value={m.add_draft.sup_id}
-                            onChange={(val) => {
-                              const label = val === 'none' ? 'Taminotchisiz' : (meta.suppliers.find((s) => s.id === val)?.name || '');
-                              updateDraft(idx, { sup_id: val, sup_name: label });
-                            }}
-                            emptyOption={{ value: 'none', label: 'Taminotchisiz' }}
-                            options={meta.suppliers.map((s) => ({ value: s.id, label: s.name }))}
-                            searchPlaceholder="Taminotchi qidirish..."
-                          />
-                        </div>
-                      )}
+                        {draft.resolved ? (
+                          <div className="text-xs font-semibold text-emerald-700 dark:text-emerald-400">{draft.resolved}</div>
+                        ) : (
+                          <>
+                            {draft.missing.cost && (
+                              <div>
+                                <div className="flex items-center justify-between mb-1">
+                                  <span className="text-xs font-medium text-zinc-600 dark:text-zinc-400">Kelish narxi (so'm)</span>
+                                  <button
+                                    type="button"
+                                    onClick={() => skipDraftField(idx, dIdx, 'cost')}
+                                    className="inline-flex items-center gap-1 text-[11px] text-zinc-500 dark:text-zinc-400 hover:text-zinc-900 dark:hover:text-zinc-100 cursor-pointer"
+                                  >
+                                    <SkipForward className="h-3 w-3" /> O'tkazib yuborish
+                                  </button>
+                                </div>
+                                <Input
+                                  type="number"
+                                  placeholder="Narxni kiriting..."
+                                  value={draft.cost || ''}
+                                  onChange={(e) => updateDraft(idx, dIdx, { cost: e.target.value === '' ? 0 : (parseFloat(e.target.value) || 0) })}
+                                />
+                              </div>
+                            )}
 
-                      {m.add_draft.missing.category && (
-                        <div>
-                          <div className="flex items-center justify-between mb-1">
-                            <span className="text-xs font-medium text-zinc-600 dark:text-zinc-400">Kategoriya</span>
-                            <button
-                              type="button"
-                              onClick={() => skipDraftField(idx, 'category')}
-                              className="inline-flex items-center gap-1 text-[11px] text-zinc-500 dark:text-zinc-400 hover:text-zinc-900 dark:hover:text-zinc-100 cursor-pointer"
-                            >
-                              <SkipForward className="h-3 w-3" /> O'tkazib yuborish
-                            </button>
-                          </div>
-                          <SearchSelect
-                            value={m.add_draft.cat_id}
-                            onChange={(val) => {
-                              const label = val ? (meta.categories.find((c) => c.id === val)?.name || '') : 'Kategoriyasiz';
-                              updateDraft(idx, { cat_id: val, cat_name: label });
-                            }}
-                            emptyOption={{ value: '', label: 'Kategoriyasiz' }}
-                            options={meta.categories.map((c) => ({ value: c.id, label: c.name }))}
-                            searchPlaceholder="Kategoriya qidirish..."
-                          />
-                        </div>
-                      )}
+                            {draft.qty > 0 && draft.cost > 0 && (
+                              <div className="text-xs text-zinc-500 dark:text-zinc-400 flex items-center justify-between">
+                                <span>Jami ({draft.qty} × {fmt(draft.cost)}):</span>
+                                <b className="text-zinc-900 dark:text-zinc-100">{fmt(draft.qty * draft.cost)} so'm</b>
+                              </div>
+                            )}
 
-                      <div className="flex flex-wrap gap-2 pt-1">
-                        <Button size="sm" disabled={isBusy} onClick={() => submitDraft(idx, true)}>
-                          {isBusy ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Check className="h-3.5 w-3.5" />}
-                          <span>{isBusy ? 'Bajarilmoqda...' : 'Tasdiqlayman'}</span>
-                        </Button>
-                        <Button variant="destructive" size="sm" disabled={isBusy} onClick={() => submitDraft(idx, false)}>
-                          <X className="h-3.5 w-3.5" /> Bekor qilish
-                        </Button>
+                            {draft.missing.sell && (
+                              <div className="flex flex-col gap-1.5">
+                                <div className="flex items-center justify-between">
+                                  <span className="text-xs font-medium text-zinc-600 dark:text-zinc-400">Sotish narxi (so'm)</span>
+                                  <button
+                                    type="button"
+                                    onClick={() => skipDraftField(idx, dIdx, 'sell')}
+                                    className="inline-flex items-center gap-1 text-[11px] text-zinc-500 dark:text-zinc-400 hover:text-zinc-900 dark:hover:text-zinc-100 cursor-pointer"
+                                  >
+                                    <SkipForward className="h-3 w-3" /> O'tkazib yuborish
+                                  </button>
+                                </div>
+                                <Input
+                                  type="number"
+                                  placeholder="Narxni kiriting..."
+                                  value={draft.sell || ''}
+                                  onChange={(e) => updateDraft(idx, dIdx, { sell: e.target.value === '' ? 0 : (parseFloat(e.target.value) || 0) })}
+                                />
+                                {draft.cost > 0 && (
+                                  <div className="flex flex-wrap gap-1">
+                                    {[10, 15, 20, 25, 30].map((pct) => {
+                                      const v = Math.round((draft.cost * (1 + pct / 100)) / 100) * 100;
+                                      return (
+                                        <Button
+                                          key={pct}
+                                          variant="outline"
+                                          size="sm"
+                                          className="h-7 px-2 text-xs"
+                                          onClick={() => updateDraft(idx, dIdx, { sell: v })}
+                                        >
+                                          +{pct}% ({fmt(v)})
+                                        </Button>
+                                      );
+                                    })}
+                                  </div>
+                                )}
+                              </div>
+                            )}
+
+                            {draft.missing.supplier && (
+                              <div>
+                                <div className="flex items-center justify-between mb-1">
+                                  <span className="text-xs font-medium text-zinc-600 dark:text-zinc-400">Taminotchi</span>
+                                  <button
+                                    type="button"
+                                    onClick={() => skipDraftField(idx, dIdx, 'supplier')}
+                                    className="inline-flex items-center gap-1 text-[11px] text-zinc-500 dark:text-zinc-400 hover:text-zinc-900 dark:hover:text-zinc-100 cursor-pointer"
+                                  >
+                                    <SkipForward className="h-3 w-3" /> O'tkazib yuborish
+                                  </button>
+                                </div>
+                                <SearchSelect
+                                  value={draft.sup_id}
+                                  onChange={(val) => {
+                                    const label = val === 'none' ? 'Taminotchisiz' : (meta.suppliers.find((s) => s.id === val)?.name || '');
+                                    updateDraft(idx, dIdx, { sup_id: val, sup_name: label });
+                                  }}
+                                  emptyOption={{ value: 'none', label: 'Taminotchisiz' }}
+                                  options={meta.suppliers.map((s) => ({ value: s.id, label: s.name }))}
+                                  searchPlaceholder="Taminotchi qidirish..."
+                                />
+                              </div>
+                            )}
+
+                            {draft.missing.category && (
+                              <div>
+                                <div className="flex items-center justify-between mb-1">
+                                  <span className="text-xs font-medium text-zinc-600 dark:text-zinc-400">Kategoriya</span>
+                                  <button
+                                    type="button"
+                                    onClick={() => skipDraftField(idx, dIdx, 'category')}
+                                    className="inline-flex items-center gap-1 text-[11px] text-zinc-500 dark:text-zinc-400 hover:text-zinc-900 dark:hover:text-zinc-100 cursor-pointer"
+                                  >
+                                    <SkipForward className="h-3 w-3" /> O'tkazib yuborish
+                                  </button>
+                                </div>
+                                <SearchSelect
+                                  value={draft.cat_id}
+                                  onChange={(val) => {
+                                    const label = val ? (meta.categories.find((c) => c.id === val)?.name || '') : 'Kategoriyasiz';
+                                    updateDraft(idx, dIdx, { cat_id: val, cat_name: label });
+                                  }}
+                                  emptyOption={{ value: '', label: 'Kategoriyasiz' }}
+                                  options={meta.categories.map((c) => ({ value: c.id, label: c.name }))}
+                                  searchPlaceholder="Kategoriya qidirish..."
+                                />
+                              </div>
+                            )}
+
+                            <div className="flex flex-wrap gap-2 pt-1">
+                              <Button size="sm" disabled={isDraftBusy} onClick={() => submitDraft(idx, dIdx, true)}>
+                                {isDraftBusy ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Check className="h-3.5 w-3.5" />}
+                                <span>{isDraftBusy ? 'Bajarilmoqda...' : 'Tasdiqlayman'}</span>
+                              </Button>
+                              <Button variant="destructive" size="sm" disabled={isDraftBusy} onClick={() => submitDraft(idx, dIdx, false)}>
+                                <X className="h-3.5 w-3.5" /> Bekor qilish
+                              </Button>
+                            </div>
+                          </>
+                        )}
                       </div>
-                    </>
-                  )}
+                    );
+                  })}
                 </div>
               )}
 
-              {m.confirm && (
-                <div className="mt-2.5 rounded-lg border border-amber-200 dark:border-amber-900/60 bg-amber-50 dark:bg-amber-950/30 p-3 text-zinc-900 dark:text-zinc-100">
-                  <div className="flex items-center gap-1.5 text-xs font-semibold text-amber-800 dark:text-amber-400">
-                    <AlertTriangle className="h-3.5 w-3.5" />
-                    <span>{m.confirm.title}</span>
-                  </div>
-                  <div className="whitespace-pre-line text-xs text-zinc-700 dark:text-zinc-300 my-1.5">{m.confirm.details}</div>
-                  {m.confirm.resolved ? (
-                    <div className="text-xs font-semibold text-emerald-700 dark:text-emerald-400">{m.confirm.resolved}</div>
-                  ) : (
-                    <div className="flex flex-wrap gap-2">
+              {/* Individual per-product confirmation cards (1 or multiple) */}
+              {confirmList.length > 0 && (
+                <div className="mt-2.5 flex flex-col gap-2">
+                  {unresolvedConfirms.length >= 2 && (
+                    <div className="flex justify-end">
                       <Button
+                        variant="outline"
                         size="sm"
-                        disabled={isBusy}
-                        onClick={() => handleConfirm(idx, m.confirm!.id, true)}
+                        className="h-7 text-xs"
+                        disabled={busyKey !== null}
+                        onClick={() => handleConfirmAll(idx, confirmList)}
                       >
-                        {isBusy ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Check className="h-3.5 w-3.5" />}
-                        <span>{isBusy ? 'Bajarilmoqda...' : 'Tasdiqlayman'}</span>
-                      </Button>
-                      <Button
-                        variant="destructive"
-                        size="sm"
-                        disabled={isBusy}
-                        onClick={() => handleConfirm(idx, m.confirm!.id, false)}
-                      >
-                        <X className="h-3.5 w-3.5" /> Bekor qilish
+                        <CheckCheck className="h-3.5 w-3.5" />
+                        <span>Barchasini tasdiqlash ({unresolvedConfirms.length})</span>
                       </Button>
                     </div>
                   )}
+                  {confirmList.map((cf) => {
+                    const isCfBusy = busyKey === cf.id;
+                    return (
+                      <div key={cf.id} className="rounded-lg border border-amber-200 dark:border-amber-900/60 bg-amber-50 dark:bg-amber-950/30 p-3 text-zinc-900 dark:text-zinc-100">
+                        <div className="flex items-center gap-1.5 text-xs font-semibold text-amber-800 dark:text-amber-400">
+                          <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
+                          <span>{cf.title}</span>
+                        </div>
+                        <div className="whitespace-pre-line text-xs text-zinc-700 dark:text-zinc-300 my-1.5">{cf.details}</div>
+                        {cf.resolved ? (
+                          <div className="text-xs font-semibold text-emerald-700 dark:text-emerald-400">{cf.resolved}</div>
+                        ) : (
+                          <div className="flex flex-wrap gap-2">
+                            <Button
+                              size="sm"
+                              disabled={isCfBusy}
+                              onClick={() => handleConfirm(idx, cf.id, true)}
+                            >
+                              {isCfBusy ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Check className="h-3.5 w-3.5" />}
+                              <span>{isCfBusy ? 'Bajarilmoqda...' : 'Tasdiqlayman'}</span>
+                            </Button>
+                            <Button
+                              variant="destructive"
+                              size="sm"
+                              disabled={isCfBusy}
+                              onClick={() => handleConfirm(idx, cf.id, false)}
+                            >
+                              <X className="h-3.5 w-3.5" /> Bekor qilish
+                            </Button>
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })}
                 </div>
               )}
             </div>

@@ -29,6 +29,9 @@ export interface InvoiceCandidate {
   name: string;
   stock: number;
   unit: string;
+  cost?: number;
+  sell?: number;
+  barcode?: string;
 }
 
 export interface InvoiceItem {
@@ -102,7 +105,9 @@ export interface ChatMessage {
   text: string;
   products?: Product[];
   confirm?: ChatConfirm;
+  confirms?: ChatConfirm[];
   add_draft?: ChatAddDraft;
+  add_drafts?: ChatAddDraft[];
   report?: SalesReport;
 }
 
