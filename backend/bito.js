@@ -1349,7 +1349,7 @@ export async function fetchProductSalesSnapshot(period = 'today', force = false)
   return run;
 }
 
-export function computeProblemProducts(items, limit = 30) {
+export function computeProblemProducts(items, perTypeLimit = 30) {
   const counts = {
     negative_stock: 0,
     out_of_stock_demand: 0,
@@ -1357,30 +1357,40 @@ export function computeProblemProducts(items, limit = 30) {
     missing_price: 0,
     dead_stock: 0,
   };
-  const collected = [];
+  const buckets = {
+    negative_stock: [],
+    out_of_stock_demand: [],
+    selling_below_cost: [],
+    missing_price: [],
+    dead_stock: [],
+  };
 
   for (const it of items) {
     if (it.stock < 0) {
       counts.negative_stock++;
-      collected.push({ ...it, severity: 100, problem_type: 'negative_stock', problem_reason: `Manfiy qoldiq: ${it.stock} ${it.unit}` });
+      buckets.negative_stock.push({ ...it, severity: 100, problem_type: 'negative_stock', problem_reason: `Manfiy qoldiq: ${it.stock} ${it.unit}` });
     } else if (it.items_sold > 0 && it.stock <= 0) {
       counts.out_of_stock_demand++;
-      collected.push({ ...it, severity: 90 + Math.min(9, it.items_sold), problem_type: 'out_of_stock_demand', problem_reason: `Tugagan (${it.items_sold} ${it.unit} sotilgan)` });
+      buckets.out_of_stock_demand.push({ ...it, severity: 90 + Math.min(9, it.items_sold), problem_type: 'out_of_stock_demand', problem_reason: `Tugagan (${it.items_sold} ${it.unit} sotilgan)` });
     } else if (it.cost > 0 && it.sell > 0 && it.sell <= it.cost) {
       counts.selling_below_cost++;
-      collected.push({ ...it, severity: 85, problem_type: 'selling_below_cost', problem_reason: `Foydasiz/zarar narx: Kelish ${it.cost} >= Sotish ${it.sell}` });
+      buckets.selling_below_cost.push({ ...it, severity: 85, problem_type: 'selling_below_cost', problem_reason: `Kelish ${it.cost} >= Sotish ${it.sell}` });
     } else if ((it.stock > 0 || it.items_sold > 0) && (it.cost <= 0 || it.sell <= 0)) {
       counts.missing_price++;
       const why = it.cost <= 0 && it.sell <= 0 ? 'Kelish va sotish narxi 0' : it.cost <= 0 ? 'Kelish narxi 0' : 'Sotish narxi 0';
-      collected.push({ ...it, severity: 70 + (it.items_sold > 0 ? 10 : 0), problem_type: 'missing_price', problem_reason: why });
+      buckets.missing_price.push({ ...it, severity: 70 + (it.items_sold > 0 ? 10 : 0), problem_type: 'missing_price', problem_reason: why });
     } else if (it.stock > 0 && it.items_sold === 0 && it.days_in_warehouse >= 14) {
       counts.dead_stock++;
-      collected.push({ ...it, severity: Math.min(60, 20 + it.days_in_warehouse / 5), problem_type: 'dead_stock', problem_reason: `${it.days_in_warehouse} kundan beri sotilmagan` });
+      buckets.dead_stock.push({ ...it, severity: Math.min(60, 20 + it.days_in_warehouse / 5), problem_type: 'dead_stock', problem_reason: `${it.days_in_warehouse} kundan beri sotilmagan` });
     }
   }
 
-  collected.sort((a, b) => b.severity - a.severity || b.gross_sales - a.gross_sales || b.stock - a.stock);
-  return { counts, items: collected.slice(0, limit) };
+  const byOrder = [];
+  for (const key of ['negative_stock', 'out_of_stock_demand', 'selling_below_cost', 'missing_price', 'dead_stock']) {
+    buckets[key].sort((a, b) => b.severity - a.severity || b.gross_sales - a.gross_sales || b.stock - a.stock);
+    byOrder.push(...buckets[key].slice(0, perTypeLimit));
+  }
+  return { counts, items: byOrder };
 }
 
 export async function getAnalyticsDashboard(period = 'today', force = false) {

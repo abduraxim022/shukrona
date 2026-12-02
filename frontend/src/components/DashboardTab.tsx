@@ -349,24 +349,24 @@ export default function DashboardTab() {
                     {prodList.map((p, idx) => (
                       <div
                         key={p.id}
-                        className="rounded-lg border border-zinc-200 dark:border-zinc-800 bg-zinc-50 dark:bg-zinc-950/60 p-2.5 text-xs flex items-center justify-between gap-2"
+                        className="rounded-lg border border-zinc-200 dark:border-zinc-800 bg-zinc-50 dark:bg-zinc-950/60 p-2.5 text-xs flex items-start justify-between gap-2.5"
                       >
-                        <div className="min-w-0">
-                          <div className="font-semibold text-zinc-900 dark:text-zinc-100 truncate">
+                        <div className="min-w-0 flex-1">
+                          <div className="font-semibold text-zinc-900 dark:text-zinc-100 leading-snug break-words">
                             {idx + 1}. {p.name}
                           </div>
-                          <div className="text-[11px] text-zinc-500 dark:text-zinc-400 mt-0.5">
+                          <div className="text-[11px] text-zinc-500 dark:text-zinc-400 mt-0.5 leading-snug">
                             {p.category_name} • Qoldiq: <b>{p.stock} {p.unit}</b>
                             {p.days_cover !== null && p.days_cover <= 5 ? ` (~${p.days_cover} kunga yetadi)` : ''}
                           </div>
                         </div>
                         <div className="text-right shrink-0">
-                          <div className="font-semibold text-zinc-950 dark:text-zinc-50">
+                          <div className="font-semibold text-zinc-950 dark:text-zinc-50 whitespace-nowrap">
                             {prodRank === 'profit'
                               ? `+${fmt(p.est_profit)} so'm`
                               : `${fmt(p.gross_sales)} so'm`}
                           </div>
-                          <div className="text-[11px] text-zinc-500 dark:text-zinc-400">
+                          <div className="text-[11px] text-zinc-500 dark:text-zinc-400 whitespace-nowrap">
                             {p.items_sold} {p.unit} sotilgan
                           </div>
                         </div>
@@ -429,17 +429,22 @@ export default function DashboardTab() {
                     {filteredProblems.map((p) => (
                       <div
                         key={`${p.id}-${p.problem_type}`}
-                        className="rounded-lg border border-zinc-200 dark:border-zinc-800 bg-zinc-50 dark:bg-zinc-950/60 p-2.5 text-xs flex items-center justify-between gap-2"
+                        className="rounded-lg border border-zinc-200 dark:border-zinc-800 bg-zinc-50 dark:bg-zinc-950/60 p-3 text-xs flex flex-col gap-1.5"
                       >
-                        <div className="min-w-0">
-                          <div className="font-semibold text-zinc-900 dark:text-zinc-100 truncate">{p.name}</div>
-                          <div className="text-[11px] text-zinc-500 dark:text-zinc-400 mt-0.5">
-                            Qoldiq: {p.stock} {p.unit} • Kelish: {fmt(p.cost)} • Sotish: {fmt(p.sell)}
-                          </div>
+                        <div className="font-semibold text-zinc-900 dark:text-zinc-100 leading-snug break-words">
+                          {p.name}
                         </div>
-                        <Badge variant="outline" className="shrink-0 text-amber-700 dark:text-amber-400 border-amber-300 dark:border-amber-800">
-                          {p.problem_reason}
-                        </Badge>
+                        <div className="flex flex-wrap items-center justify-between gap-1.5">
+                          <span className="text-[11px] text-zinc-500 dark:text-zinc-400">
+                            Qoldiq: <b className="text-zinc-800 dark:text-zinc-200">{p.stock} {p.unit}</b> • Kelish: {fmt(p.cost)} • Sotish: {fmt(p.sell)}
+                          </span>
+                          <Badge
+                            variant="outline"
+                            className="whitespace-normal text-left text-amber-700 dark:text-amber-400 border-amber-300 dark:border-amber-800"
+                          >
+                            {p.problem_reason}
+                          </Badge>
+                        </div>
                       </div>
                     ))}
                   </div>

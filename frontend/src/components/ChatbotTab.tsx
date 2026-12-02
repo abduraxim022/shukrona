@@ -426,16 +426,18 @@ export default function ChatbotTab({ meta, onOpenDashboard }: Props) {
               {m.analytics_rows && m.analytics_rows.length > 0 && (
                 <div className="mt-2.5 rounded-lg border border-zinc-200 dark:border-zinc-800 bg-zinc-50 dark:bg-zinc-950/60 divide-y divide-zinc-200/70 dark:divide-zinc-800 text-xs">
                   {m.analytics_rows.map((row, rIdx) => (
-                    <div key={rIdx} className="px-2.5 py-2 flex items-center justify-between gap-2">
-                      <div className="min-w-0">
-                        <div className="font-medium text-zinc-900 dark:text-zinc-100 truncate">
+                    <div key={rIdx} className="px-2.5 py-2 flex flex-col gap-0.5">
+                      <div className="flex flex-wrap items-baseline justify-between gap-x-2 gap-y-0.5">
+                        <span className="font-medium text-zinc-900 dark:text-zinc-100 leading-snug break-words">
                           {rIdx + 1}. {row.name}
-                        </div>
-                        {row.sub && (
-                          <div className="text-[11px] text-zinc-500 dark:text-zinc-400 truncate">{row.sub}</div>
-                        )}
+                        </span>
+                        <span className="font-semibold text-zinc-900 dark:text-zinc-100 text-right">
+                          {row.value}
+                        </span>
                       </div>
-                      <span className="font-semibold text-zinc-900 dark:text-zinc-100 shrink-0 text-right">{row.value}</span>
+                      {row.sub && (
+                        <div className="text-[11px] text-zinc-500 dark:text-zinc-400 leading-snug break-words">{row.sub}</div>
+                      )}
                     </div>
                   ))}
                 </div>
