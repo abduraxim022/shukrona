@@ -8,6 +8,19 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    id: '2026-12-02-1440',
+    version: 'v1.12',
+    commit: 'latest',
+    datetime: '2026-12-02 14:40',
+    items: [
+      'Mahsulot qo\'shishda chiqayotgan 400 xatolar (SKU to\'qnashuvi, takroriy shtrix-kod/PLU, bo\'sh birlik) bartaraf etildi va aniq xabar chiqaradigan qilindi',
+      'Nakladnoydan qo\'shishda AI endi avtomatik PLU qo\'ymaydi — faqat o\'zingiz PLU kiritsangiz biriktiriladi, aks holda bo\'sh ketadi',
+      'Qo\'shish bo\'limida "Yuklashga tayyor" ro\'yxatidagi mahsulotlarni tahrirlash (qalam tugmasi) qo\'shildi',
+      'Taminotchi tanlanmasdan Bitoga yuklash bosilganda "Taminotchisiz qo\'shmoqchimisiz?" ogohlantirish oynasi chiqadigan bo\'ldi',
+      'Barcha muvaffaqiyatli va xato holatlar uchun yuqorida tezkor Toast bildirishnomalari qo\'shildi',
+    ],
+  },
+  {
     id: '2026-12-02-0835',
     version: 'v1.11',
     commit: 'latest',

@@ -4,6 +4,7 @@ import { apiFetch, setToken } from './api';
 import type { MetaData } from './api';
 import { clearCatalog, initCatalog, syncCatalog } from './catalog';
 import { CHANGELOG } from './changelog';
+import { Toaster, toast } from './toast';
 import { Button } from './components/ui/button';
 import { Card, CardContent } from './components/ui/card';
 import { Input } from './components/ui/input';
@@ -108,8 +109,11 @@ export default function App() {
       setAuthed(true);
       loadMeta();
       initCatalog().then(() => syncCatalog(false));
+      toast.success('Tizimga kirildi');
     } catch (err: any) {
-      setPinErr(err.message || "PIN kod noto'g'ri");
+      const msg = err.message || "PIN kod noto'g'ri";
+      setPinErr(msg);
+      toast.error('Kirishda xato', msg);
     }
   }
 
@@ -132,6 +136,7 @@ export default function App() {
   if (!authed) {
     return (
       <div className="min-h-dvh grid place-items-center p-4 bg-zinc-50 dark:bg-zinc-950 relative">
+        <Toaster />
         <Button
           variant="ghost"
           size="sm"
@@ -268,6 +273,7 @@ export default function App() {
 
   return (
     <div className="h-dvh flex flex-col overflow-hidden bg-[#fafafa] dark:bg-zinc-950">
+      <Toaster />
       {(pullDist > 8 || refreshing) && (
         <div
           className="fixed top-14 inset-x-0 z-50 flex justify-center pointer-events-none"

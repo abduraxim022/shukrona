@@ -61,8 +61,7 @@ Faktura/nakladnoy rasmidan barcha mahsulotlarni o'qib, FAQAT JSON qaytaring:
     {
       "name": "Mahsulot nomi FAQAT LOTIN alifbosida",
       "original_name": "Fakturadagi asl yozuv",
-      "barcode": "shtrix kod yoki bo'sh",
-      "plu": "PLU kodi yoki bo'sh",
+      "barcode": "shtrix kod (agar fakturada aniq yozilgan bo'lsa) yoki bo'sh",
       "quantity": 10,
       "unit": "dona yoki kg yoki litr",
       "purchase_price": 5000,

@@ -87,8 +87,8 @@ const SECTIONS: GuideSection[] = [
         desc: "Nom yozishingiz bilan mos tovarlar chiqadi yoki kamera tugmasi bilan shtrix-kodni skanerlang — tovar darhol tanlanib, joriy kelish va sotish narxlari avtomatik to'ldiriladi.",
       },
       {
-        title: "Jami summa va ro'yxat bilan bittada yuklash",
-        desc: "Miqdor va kelish narxi kiritilganda shu mahsulotning jami summasi (masalan 10 × 17 000 = 170 000 so'm) ko'rinadi. Har bir tovardan keyin \"Ro'yxatga saqlash\" ni bosing; oxirida pastdagi ro'yxatdan taminotchini tanlab \"Bitoga yuklash\" bilan hammasini bittada kiriting.",
+        title: "Jami summa, ro'yxatda tahrirlash va bittada yuklash",
+        desc: "Miqdor va kelish narxi kiritilganda shu mahsulotning jami summasi (masalan 10 × 17 000 = 170 000 so'm) ko'rinadi. Har bir tovardan keyin \"Ro'yxatga saqlash\" ni bosing. Pastdagi ro'yxatdagi istalgan mahsulotni qalam ikonkasi bilan tahrirlay olasiz. Agar taminotchi tanlanmasa, yuklashdan oldin tasdiq oynasi chiqadi.",
       },
     ],
   },

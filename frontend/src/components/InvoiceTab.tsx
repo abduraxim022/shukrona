@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { Camera, CheckCircle2, FileImage, Search, Trash2, Upload, X } from 'lucide-react';
+import { AlertTriangle, Camera, CheckCircle2, FileImage, Search, Trash2, Upload, X } from 'lucide-react';
 import { apiFetch, fmt } from '../api';
 import type { InvoiceItem, MetaData, Product } from '../api';
 import {
@@ -9,6 +9,7 @@ import {
   searchCatalogLocal,
   syncCatalog,
 } from '../catalog';
+import { toast } from '../toast';
 import { Badge } from './ui/badge';
 import { Button } from './ui/button';
 import { Card, CardContent } from './ui/card';
@@ -30,12 +31,14 @@ export default function InvoiceTab({ meta }: Props) {
   const [submitting, setSubmitting] = useState(false);
   const [resultMsg, setResultMsg] = useState('');
   const [resultOk, setResultOk] = useState(true);
+  const [showNoSupConfirm, setShowNoSupConfirm] = useState(false);
   const [scanTarget, setScanTarget] = useState<{ idx: number; mode: 'barcode' | 'match' } | null>(null);
   const [matchOpenIdx, setMatchOpenIdx] = useState<number | null>(null);
   const [matchQ, setMatchQ] = useState('');
   const [matchResults, setMatchResults] = useState<Product[]>([]);
   const [matchLoading, setMatchLoading] = useState(false);
   const matchSeqRef = useRef(0);
+  const supCardRef = useRef<HTMLDivElement>(null);
 
   async function runWarehouseSearch(q: string, forceRemote = false) {
     const clean = q.trim();
@@ -144,6 +147,7 @@ export default function InvoiceTab({ meta }: Props) {
       })
     );
     setMatchOpenIdx(null);
+    toast.success('Mahsulot biriktirildi', p.name);
   }
 
   async function handleFile(e: React.ChangeEvent<HTMLInputElement>) {
@@ -167,10 +171,14 @@ export default function InvoiceTab({ meta }: Props) {
       if (!res.products.length) {
         setResultOk(false);
         setResultMsg('Rasmdan mahsulot topilmadi.');
+        toast.error('Rasmdan mahsulot topilmadi');
+      } else {
+        toast.success("Nakladnoy o'qildi", `${res.products.length} ta mahsulot topildi`);
       }
     } catch (err: any) {
       setResultOk(false);
       setResultMsg(err.message || 'Xato yuz berdi');
+      toast.error('Tahlilda xato', err.message || 'Xato yuz berdi');
     } finally {
       setAnalyzing(false);
     }
@@ -180,16 +188,34 @@ export default function InvoiceTab({ meta }: Props) {
     setItems((prev) => prev.map((it, i) => (i === idx ? { ...it, ...patch } : it)));
   }
 
-  async function submitInvoice() {
+  function requestSubmitInvoice() {
     const active = items.filter((i) => !i.skip);
-    if (!active.length) return;
+    if (!active.length || submitting) return;
+    if (!supplierId || supplierId === 'none') {
+      setShowNoSupConfirm(true);
+      return;
+    }
+    submitInvoice();
+  }
+
+  async function submitInvoice() {
+    const activeEntries = items
+      .map((item, origIdx) => ({ item, origIdx }))
+      .filter(({ item }) => !item.skip);
+    if (!activeEntries.length) return;
     setSubmitting(true);
     setResultMsg('');
     try {
-      const res = await apiFetch<{ new_ok: string[]; new_fail: string[]; purchase_id: string; count: number }>('/api/invoice/submit', {
+      const res = await apiFetch<{
+        new_ok: string[];
+        new_fail: string[];
+        failed_indices?: number[];
+        purchase_id: string;
+        count: number;
+      }>('/api/invoice/submit', {
         method: 'POST',
         body: JSON.stringify({
-          items: active.map((it) => ({
+          items: activeEntries.map(({ item: it }) => ({
             is_new: it.is_new,
             skip: !!it.skip,
             matched_id: it.matched_id,
@@ -207,17 +233,34 @@ export default function InvoiceTab({ meta }: Props) {
           discount: parseFloat(discount) || 0,
         }),
       });
-      setResultOk(true);
-      setResultMsg(
-        `Muvaffaqiyatli kiritildi (${res.count} ta mahsulot).` +
-        (res.new_ok.length ? `\nYangi yaratildi: ${res.new_ok.join(', ')}` : '') +
-        (res.new_fail.length ? `\nXato: ${res.new_fail.join(', ')}` : '')
-      );
-      setItems([]);
+      if (res.new_fail?.length) {
+        const failedActiveSet = new Set(res.failed_indices || []);
+        const failedOrigSet = new Set(
+          activeEntries
+            .filter((_, actIdx) => failedActiveSet.has(actIdx))
+            .map((e) => e.origIdx)
+        );
+        if (failedOrigSet.size > 0) {
+          setItems((prev) => prev.filter((_, i) => failedOrigSet.has(i)));
+        }
+        setResultOk(false);
+        const errText = `Ayrim mahsulotlarda xato: ${res.new_fail.join('; ')}`;
+        setResultMsg(errText);
+        toast.error('Kiritishda xato', res.new_fail.join('; '));
+      } else {
+        setResultOk(true);
+        const msg =
+          `Muvaffaqiyatli kiritildi (${res.count} ta mahsulot).` +
+          (res.new_ok.length ? `\nYangi yaratildi: ${res.new_ok.join(', ')}` : '');
+        setResultMsg(msg);
+        toast.success('Bito.uz ga kiritildi', `${res.count} ta mahsulot muvaffaqiyatli saqlandi`);
+        setItems([]);
+      }
       syncCatalog(false);
     } catch (err: any) {
       setResultOk(false);
       setResultMsg(err.message);
+      toast.error('Bito.uz ga kiritishda xato', err.message);
     } finally {
       setSubmitting(false);
     }
@@ -255,7 +298,7 @@ export default function InvoiceTab({ meta }: Props) {
         <>
           <Card>
             <CardContent className="p-3.5 grid grid-cols-1 sm:grid-cols-3 gap-3">
-              <div className="sm:col-span-2">
+              <div ref={supCardRef} className="sm:col-span-2">
                 <label className="text-xs font-medium text-zinc-500 mb-1 block">
                   Taminotchi {supHint ? `(Fakturada: ${supHint})` : ''}
                 </label>
@@ -451,9 +494,9 @@ export default function InvoiceTab({ meta }: Props) {
                   )}
 
                   {it.is_new && (
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
                       <div>
-                        <label className="text-xs font-medium text-zinc-500 mb-1 block">Shtrix-kod</label>
+                        <label className="text-xs font-medium text-zinc-500 dark:text-zinc-400 mb-1 block">Shtrix-kod</label>
                         <div className="flex gap-2">
                           <Input
                             placeholder="Shtrix-kod..."
@@ -466,7 +509,15 @@ export default function InvoiceTab({ meta }: Props) {
                         </div>
                       </div>
                       <div>
-                        <label className="text-xs font-medium text-zinc-500 mb-1 block">Kategoriya</label>
+                        <label className="text-xs font-medium text-zinc-500 dark:text-zinc-400 mb-1 block">PLU (ixtiyoriy)</label>
+                        <Input
+                          placeholder="Bo'sh qoldiring"
+                          value={it.plu}
+                          onChange={(e) => updateItem(idx, { plu: e.target.value })}
+                        />
+                      </div>
+                      <div>
+                        <label className="text-xs font-medium text-zinc-500 dark:text-zinc-400 mb-1 block">Kategoriya</label>
                         <SearchSelect
                           value={it.category_id}
                           onChange={(val) => updateItem(idx, { category_id: val })}
@@ -503,7 +554,7 @@ export default function InvoiceTab({ meta }: Props) {
                   <X className="h-4 w-4" />
                   <span>Bekor qilish</span>
                 </Button>
-                <Button onClick={submitInvoice} disabled={submitting}>
+                <Button onClick={requestSubmitInvoice} disabled={submitting}>
                   <CheckCircle2 className="h-4 w-4" />
                   <span>{submitting ? 'Kiritilmoqda...' : 'Bito.uz ga kiritish'}</span>
                 </Button>
@@ -511,6 +562,46 @@ export default function InvoiceTab({ meta }: Props) {
             </CardContent>
           </Card>
         </>
+      )}
+
+      {showNoSupConfirm && (
+        <div
+          className="fixed inset-0 z-50 bg-black/50 dark:bg-black/70 backdrop-blur-xs flex items-end sm:items-center justify-center sm:p-4"
+          onClick={() => setShowNoSupConfirm(false)}
+        >
+          <div
+            role="dialog"
+            className="w-full max-w-sm bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 rounded-t-2xl sm:rounded-2xl p-4 flex flex-col gap-3"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center gap-2 text-sm font-semibold text-amber-700 dark:text-amber-400">
+              <AlertTriangle className="h-4 w-4 shrink-0" />
+              <span>Taminotchi tanlanmagan</span>
+            </div>
+            <p className="text-xs text-zinc-600 dark:text-zinc-300 leading-relaxed">
+              Siz taminotchini tanlamadingiz. Ushbu nakladnoyni <b>taminotchisiz</b> Bito.uz ga qo'shmoqchimisiz?
+            </p>
+            <div className="flex flex-col sm:flex-row justify-end gap-2 pt-1">
+              <Button
+                variant="outline"
+                onClick={() => {
+                  setShowNoSupConfirm(false);
+                  supCardRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+                }}
+              >
+                Taminotchi tanlash
+              </Button>
+              <Button
+                onClick={() => {
+                  setShowNoSupConfirm(false);
+                  submitInvoice();
+                }}
+              >
+                Ha, taminotchisiz yuklash
+              </Button>
+            </div>
+          </div>
+        </div>
       )}
 
       {!items.length && !analyzing && (

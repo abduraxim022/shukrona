@@ -11,6 +11,7 @@ import {
   syncCatalog,
   useCatalogStatus,
 } from '../catalog';
+import { toast } from '../toast';
 import { Badge } from './ui/badge';
 import { Button } from './ui/button';
 import { Card, CardContent } from './ui/card';
@@ -233,13 +234,15 @@ export default function WarehouseTab({ meta, onRefreshMeta }: Props) {
       setItems((prev) => prev.map((it) => (it.id === editing.id ? updatedProd : it)));
       patchCatalogProduct(updatedProd);
       if (!res.plu_saved) {
-        alert("Ma'lumotlar saqlandi, lekin Bito API mavjud mahsulot PLU sini yangilashga ruxsat bermadi.");
+        toast.info("Saqlandi (PLU dan tashqari)", "Bito API mavjud mahsulot PLU sini yangilashga ruxsat bermadi.");
+      } else {
+        toast.success('Saqlandi', updatedProd.name);
       }
       setEditing(null);
       onRefreshMeta();
       syncCatalog(false);
     } catch (e: any) {
-      alert(e.message);
+      toast.error('Saqlashda xato', e.message);
     } finally {
       setSaving(false);
     }
@@ -258,7 +261,7 @@ export default function WarehouseTab({ meta, onRefreshMeta }: Props) {
         body: JSON.stringify(body),
       });
       if (prev.count === 0) {
-        alert('Barcha mahsulotlarning bosh harfi allaqachon katta harfda.');
+        toast.info("O'zgarish yo'q", 'Barcha mahsulotlarning bosh harfi allaqachon katta harfda.');
         return;
       }
       const sample = prev.preview.slice(0, 5).map((x) => `${x.old} -> ${x.new}`).join('\n');
@@ -267,12 +270,12 @@ export default function WarehouseTab({ meta, onRefreshMeta }: Props) {
         method: 'POST',
         body: JSON.stringify({ ...body, dry_run: false }),
       });
-      alert(`${done.updated} ta mahsulot yangilandi.`);
+      toast.success('Yangilandi', `${done.updated} ta mahsulot bosh harfi katta qilindi.`);
       if (mode === 'category' && selectedCat) loadByCategory(selectedCat);
       else if (mode === 'supplier' && selectedSup) loadBySupplier(selectedSup);
       else if (query.trim()) runSearch();
     } catch (e: any) {
-      alert(e.message);
+      toast.error('Xato yuz berdi', e.message);
     } finally {
       setLoading(false);
     }

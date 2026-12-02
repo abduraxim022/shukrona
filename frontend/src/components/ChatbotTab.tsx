@@ -3,6 +3,7 @@ import { AlertTriangle, Bot, Check, CheckCheck, Loader2, Send, SkipForward, X } 
 import { apiFetch, fmt } from '../api';
 import type { ChatAddDraft, ChatConfirm, ChatMessage, MetaData, Product, SalesReport } from '../api';
 import { syncCatalog } from '../catalog';
+import { toast } from '../toast';
 import { Badge } from './ui/badge';
 import { Button } from './ui/button';
 import { Input } from './ui/input';
@@ -78,7 +79,7 @@ export default function ChatbotTab({ meta }: Props) {
   async function handleConfirm(msgIdx: number, confirmId: string, approve: boolean) {
     setBusyKey(confirmId);
     try {
-      const res = await apiFetch<{ reply: string }>('/api/chat/confirm', {
+      const res = await apiFetch<{ ok?: boolean; reply: string }>('/api/chat/confirm', {
         method: 'POST',
         body: JSON.stringify({ confirm_id: confirmId, approve }),
       });
@@ -92,9 +93,15 @@ export default function ChatbotTab({ meta }: Props) {
           };
         })
       );
-      if (approve) syncCatalog(false);
+      if (approve) {
+        if (res.ok === false) toast.error('Tasdiqlanmadi', res.reply);
+        else toast.success('Bajarildi', res.reply);
+        syncCatalog(false);
+      } else {
+        toast.info('Bekor qilindi');
+      }
     } catch (e: any) {
-      alert(e.message);
+      toast.error('Xato yuz berdi', e.message);
     } finally {
       setBusyKey(null);
     }
@@ -152,9 +159,10 @@ export default function ChatbotTab({ meta }: Props) {
         body: JSON.stringify({ direct_add: draft }),
       });
       updateDraft(msgIdx, draftIdx, { resolved: res.reply });
+      toast.success("Qo'shildi", res.reply);
       syncCatalog(false);
     } catch (e: any) {
-      alert(e.message);
+      toast.error('Xato yuz berdi', e.message);
     } finally {
       setBusyKey(null);
     }

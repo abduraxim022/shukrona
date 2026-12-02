@@ -122,6 +122,17 @@ function headers() {
   return { 'api-key': BITO_API_KEY, 'Content-Type': 'application/json' };
 }
 
+function formatBitoErr(status, data) {
+  const msg = data?.message ? String(data.message) : '';
+  const rawExtra = data?.data ?? data?.errors ?? data?.error ?? '';
+  let extra = '';
+  if (typeof rawExtra === 'string') extra = rawExtra;
+  else if (rawExtra && typeof rawExtra === 'object') {
+    try { extra = JSON.stringify(rawExtra); } catch { extra = String(rawExtra); }
+  }
+  return `Bito ${status}: ${[msg, extra].filter(Boolean).join(' — ')}`;
+}
+
 export async function bitoPost(path, body) {
   const res = await fetch(`${BITO_BASE}${path}`, {
     method: 'POST',
@@ -130,7 +141,7 @@ export async function bitoPost(path, body) {
   });
   const data = await res.json().catch(() => ({}));
   if (!res.ok) {
-    throw new Error(`Bito ${res.status}: ${data.message || ''} (${data.data || ''})`);
+    throw new Error(formatBitoErr(res.status, data));
   }
   return data;
 }
@@ -139,7 +150,7 @@ export async function bitoGet(path) {
   const res = await fetch(`${BITO_BASE}${path}`, { headers: headers() });
   const data = await res.json().catch(() => ({}));
   if (!res.ok) {
-    throw new Error(`Bito ${res.status}: ${data.message || ''}`);
+    throw new Error(formatBitoErr(res.status, data));
   }
   return data;
 }
@@ -152,7 +163,7 @@ export async function bitoPut(path, body) {
   });
   const data = await res.json().catch(() => ({}));
   if (!res.ok) {
-    throw new Error(`Bito ${res.status}: ${data.message || ''} (${data.data || ''})`);
+    throw new Error(formatBitoErr(res.status, data));
   }
   return data;
 }
@@ -161,7 +172,7 @@ export async function bitoDelete(path) {
   const res = await fetch(`${BITO_BASE}${path}`, { method: 'DELETE', headers: headers() });
   const data = await res.json().catch(() => ({}));
   if (!res.ok) {
-    throw new Error(`Bito ${res.status}: ${data.message || ''} (${data.data || ''})`);
+    throw new Error(formatBitoErr(res.status, data));
   }
   return data;
 }
@@ -788,29 +799,60 @@ export function matchSupplierByQuery(query, suppliers) {
   return bestScore > 0 ? best : null;
 }
 
-async function getNextSku() {
+let lastAssignedSku = 0;
+
+async function getNextSku(bumpMin = 0) {
   const all = await getAllProductsCached();
   const used = new Set(all.map((p) => String(p.sku || '').trim()).filter(Boolean));
-  let maxNum = 14540;
+  let maxNum = Math.max(14540, lastAssignedSku, bumpMin);
   for (const s of used) {
-    if (/^\d+$/.test(s) && s.length <= 6) maxNum = Math.max(maxNum, Number(s));
+    if (/^\d+$/.test(s) && s.length <= 7) maxNum = Math.max(maxNum, Number(s));
   }
   let cand = maxNum + 1;
-  while (used.has(String(cand)) && cand <= 999999) cand++;
+  while (used.has(String(cand)) && cand <= 9999999) cand++;
+  lastAssignedSku = cand;
   return String(cand);
 }
 
 export async function createProduct({ name, barcode = '', unitId, purchasePrice = 0, sellingPrice = 0, categoryId = null, plu = '' }) {
+  const cleanName = capitalizeFirst(name);
+  if (!cleanName) throw new Error("Mahsulot nomi bo'sh");
+
+  const cleanBc = String(barcode || '').trim();
+  const cleanPlu = String(plu || '').trim();
+
+  await getAllProductsCached();
+  if (cleanBc) {
+    const existingBc = productsByBarcode.get(cleanBc) || (await findByBarcode(cleanBc));
+    if (existingBc) {
+      throw new Error(`"${cleanName}": shtrix-kod (${cleanBc}) allaqachon "${existingBc.name}" mahsulotida mavjud`);
+    }
+  }
+  if (cleanPlu && productsByPlu.has(cleanPlu)) {
+    throw new Error(`"${cleanName}": PLU (${cleanPlu}) allaqachon "${productsByPlu.get(cleanPlu).name}" da band`);
+  }
+
+  let resolvedUnitId = unitId;
+  if (!resolvedUnitId) {
+    const units = await getUnits();
+    const umap = unitMap(units);
+    resolvedUnitId = umap.dona || umap['шт'] || units[0]?._id || units[0]?.id || '';
+  }
+  if (!resolvedUnitId) throw new Error("O'lchov birligi topilmadi");
+
   const pids = await getPriceIds();
+  const costVal = Math.max(0, Number(purchasePrice) || 0);
+  const sellVal = Math.max(0, Number(sellingPrice) || 0);
   const pricesArr = [];
-  if (pids.tannarx) pricesArr.push({ price_id: pids.tannarx, amount: Number(purchasePrice) });
-  if (pids.sotuv && sellingPrice > 0) pricesArr.push({ price_id: pids.sotuv, amount: Number(sellingPrice) });
+  if (pids.tannarx && costVal > 0) pricesArr.push({ price_id: pids.tannarx, amount: costVal });
+  if (pids.sotuv && sellVal > 0) pricesArr.push({ price_id: pids.sotuv, amount: sellVal });
 
   const payload = {
-    name: capitalizeFirst(name),
-    measure_id: unitId,
-    barcode: barcode || '',
-    barcodes: barcode ? [{ barcode, is_active: true }] : [],
+    name: cleanName,
+    sku: await getNextSku(),
+    measure_id: resolvedUnitId,
+    barcode: cleanBc,
+    barcodes: cleanBc ? [{ barcode: cleanBc, is_active: true }] : [],
     is_product: true,
     is_semi_product: false,
     is_material: false,
@@ -823,23 +865,33 @@ export async function createProduct({ name, barcode = '', unitId, purchasePrice 
     }] : [],
   };
   if (categoryId) payload.category_id = categoryId;
-  if (plu) payload.custom_fields = [{ _id: PLU_FIELD_ID, value: /^\d+$/.test(String(plu).trim()) ? Number(plu) : String(plu).trim() }];
+  if (cleanPlu) {
+    payload.custom_fields = [{ _id: PLU_FIELD_ID, value: /^\d+$/.test(cleanPlu) ? Number(cleanPlu) : cleanPlu }];
+  }
 
   let created;
-  try {
-    created = (await bitoPost('/product/create', payload)).data || {};
-  } catch (e) {
-    if (String(e.message).toLowerCase().includes('sku')) {
-      payload.sku = await getNextSku();
+  let lastErr;
+  for (let attempt = 0; attempt < 3; attempt++) {
+    try {
       created = (await bitoPost('/product/create', payload)).data || {};
-    } else {
+      lastErr = null;
+      break;
+    } catch (e) {
+      lastErr = e;
+      const msg = String(e.message || '').toLowerCase();
+      if (msg.includes('sku')) {
+        payload.sku = await getNextSku(Number(payload.sku) + 1);
+        continue;
+      }
       throw e;
     }
   }
+  if (lastErr) throw lastErr;
+
   const cpid = created._id || created.id || '';
   if (cpid) {
     upsertCachedProduct(created);
-    allPricesMap.set(cpid, { cost: Number(purchasePrice || 0), sell: Number(sellingPrice || 0) });
+    allPricesMap.set(cpid, { cost: costVal, sell: sellVal });
   }
   return created;
 }
@@ -983,7 +1035,10 @@ export async function createPurchase({ items, supplierId = '', note = '0709 mbt'
     if (!sid && sups.length) sid = sups[0]._id || sups[0].id || '';
   }
 
-  const totalRaw = items.reduce((s, it) => s + Number(it.amount || 1) * Number(it.cost || 0), 0);
+  const validItems = (items || []).filter((it) => it && it.product_id && Number(it.amount) > 0);
+  if (!validItems.length) return {};
+
+  const totalRaw = validItems.reduce((s, it) => s + Number(it.amount || 1) * Math.max(0, Number(it.cost) || 0), 0);
   let ratio = 1;
   let finalNote = note || '0709 mbt';
   if (discount > 0 && totalRaw > 0) {
@@ -991,6 +1046,7 @@ export async function createPurchase({ items, supplierId = '', note = '0709 mbt'
     finalNote = `${finalNote} (Chegirma: ${Math.round(discount).toLocaleString()} so'm)`;
   }
 
+  const tashkentDate = new Date(Date.now() + 5 * 3600 * 1000).toISOString().slice(0, 10);
   const payload = {
     organization_id: ORG_ID,
     warehouse_id: WAREHOUSE_ID,
@@ -999,26 +1055,30 @@ export async function createPurchase({ items, supplierId = '', note = '0709 mbt'
     supplier_id: sid,
     state: 'done',
     is_auto_income: true,
-    date: new Date().toISOString().slice(0, 10),
+    date: tashkentDate,
     orders: [{
-      products: items.map((it) => ({
-        product_id: it.product_id,
-        amount: Number(it.amount || 1),
-        cost: Math.round(Number(it.cost || 0) * ratio * 100) / 100,
-        extra_cost: 0,
-        extra_costs: [],
-        marks: [],
-        prices: sotuvPid && Number(it.selling_price || 0) > 0
-          ? [{ price_id: sotuvPid, amount: Number(it.selling_price) }]
-          : [],
-      })),
+      products: validItems.map((it) => {
+        const cleanCost = Math.max(0, Number(it.cost) || 0);
+        const cleanSell = Math.max(0, Number(it.selling_price) || 0);
+        return {
+          product_id: it.product_id,
+          amount: Number(it.amount),
+          cost: Math.round(cleanCost * ratio * 100) / 100,
+          extra_cost: 0,
+          extra_costs: [],
+          marks: [],
+          prices: sotuvPid && cleanSell > 0
+            ? [{ price_id: sotuvPid, amount: cleanSell }]
+            : [],
+        };
+      }),
     }],
     additional_costs: [],
     note: finalNote,
   };
 
   const res = (await bitoPost('/purchase/create', payload)).data || {};
-  for (const it of items) {
+  for (const it of validItems) {
     const pid = it.product_id;
     productDetailsCache.delete(pid);
     const prev = allPricesMap.get(pid) || { cost: 0, sell: 0 };

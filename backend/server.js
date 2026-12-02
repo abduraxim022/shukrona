@@ -453,20 +453,12 @@ app.post('/api/invoice/analyze', requireAuth, upload.single('file'), async (req,
       const latinName = bito.toLatin(p.name || '');
       const origName = p.original_name || '';
       const bc = String(p.barcode || '').trim();
-      const pluHint = String(p.plu || '').trim();
 
       const candidates = [];
       const seen = new Set();
       if (bc) {
         const ex = await bito.findByBarcode(bc);
         if (ex) { seen.add(ex._id || ex.id); candidates.push(ex); }
-      }
-      if (pluHint) {
-        const byPlu = await bito.findPluProducts({ query: pluHint, limit: 3 });
-        for (const c of byPlu) {
-          const cid = c._id || c.id;
-          if (cid && !seen.has(cid)) { seen.add(cid); candidates.push(c); }
-        }
       }
       for (const qTry of [latinName, bito.toLatin(origName)].filter(Boolean)) {
         const fuzzy = await bito.searchProducts(qTry, 8);
@@ -492,7 +484,7 @@ app.post('/api/invoice/analyze', requireAuth, upload.single('file'), async (req,
         ai_name: latinName,
         original_name: origName,
         barcode: bc,
-        plu: pluHint,
+        plu: '',
         quantity: Number(p.quantity || 1),
         unit_id: unitId,
         unit_label: unitLabel,
@@ -536,39 +528,68 @@ app.post('/api/invoice/analyze', requireAuth, upload.single('file'), async (req,
 app.post('/api/invoice/submit', requireAuth, async (req, res) => {
   try {
     const { items = [], supplier_id = '', discount = 0 } = req.body || {};
-    const supplyItems = [];
-    const newOk = [], newFail = [];
+    if (!Array.isArray(items) || !items.length) {
+      return res.status(400).json({ detail: "Yuklash uchun mahsulotlar ro'yxati bo'sh" });
+    }
+    const unitsList = await bito.getUnits();
+    const umap = bito.unitMap(unitsList);
+    const defaultUnitId = umap.dona || umap['шт'] || unitsList[0]?._id || unitsList[0]?.id || '';
 
-    for (const it of items) {
-      if (it.skip) continue;
+    const supplyItems = [];
+    const newOk = [], newFail = [], failedIndices = [];
+
+    for (let idx = 0; idx < items.length; idx++) {
+      const it = items[idx];
+      if (!it || it.skip) continue;
       let pid = it.matched_id;
       if (it.is_new || !pid) {
+        if (!String(it.ai_name || '').trim()) {
+          newFail.push(`#${idx + 1}: Mahsulot nomi bo'sh`);
+          failedIndices.push(idx);
+          continue;
+        }
         try {
           const created = await bito.createProduct({
             name: it.ai_name,
             barcode: it.barcode || '',
-            unitId: it.unit_id,
-            purchasePrice: it.purchase_price,
-            sellingPrice: it.selling_price || 0,
+            unitId: it.unit_id || defaultUnitId,
+            purchasePrice: Math.max(0, Number(it.purchase_price) || 0),
+            sellingPrice: Math.max(0, Number(it.selling_price) || 0),
             categoryId: it.category_id || null,
-            plu: it.plu || '',
+            plu: String(it.plu || '').trim(),
           });
           pid = created._id || created.id || '';
           if (pid) newOk.push(it.ai_name);
-          else newFail.push(it.ai_name);
+          else {
+            newFail.push(`${it.ai_name}: Bito mahsulot ID sini qaytarmadi`);
+            failedIndices.push(idx);
+            continue;
+          }
         } catch (e) {
-          newFail.push(`${it.ai_name}: ${e.message}`);
+          newFail.push(e.message);
+          failedIndices.push(idx);
           continue;
         }
       }
-      if (pid && Number(it.quantity) > 0) {
+      const qtyNum = Number(it.quantity) || 0;
+      if (pid && qtyNum > 0) {
         supplyItems.push({
           product_id: pid,
-          amount: Number(it.quantity),
-          cost: it.purchase_price,
-          selling_price: it.selling_price || 0,
+          amount: qtyNum,
+          cost: Math.max(0, Number(it.purchase_price) || 0),
+          selling_price: Math.max(0, Number(it.selling_price) || 0),
         });
       }
+    }
+
+    if (!supplyItems.length && newFail.length && !newOk.length) {
+      return res.status(400).json({
+        detail: newFail.join(' | '),
+        new_ok: newOk,
+        new_fail: newFail,
+        failed_indices: failedIndices,
+        count: 0,
+      });
     }
 
     let purchaseId = null;
@@ -581,7 +602,14 @@ app.post('/api/invoice/submit', requireAuth, async (req, res) => {
       });
       purchaseId = pRes._id || pRes.id || null;
     }
-    res.json({ ok: true, new_ok: newOk, new_fail: newFail, purchase_id: purchaseId, count: supplyItems.length });
+    res.json({
+      ok: newFail.length === 0,
+      new_ok: newOk,
+      new_fail: newFail,
+      failed_indices: failedIndices,
+      purchase_id: purchaseId,
+      count: supplyItems.length,
+    });
   } catch (e) {
     res.status(500).json({ detail: e.message });
   }
