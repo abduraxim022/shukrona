@@ -88,8 +88,8 @@ const SECTIONS: GuideSection[] = [
         desc: "Nom yozishingiz bilan mos tovarlar chiqadi yoki kamera tugmasi bilan shtrix-kodni skanerlang — tovar darhol tanlanib, joriy kelish va sotish narxlari avtomatik to'ldiriladi.",
       },
       {
-        title: "Jami summa, aqlli tavsiyalar, saqlash va bittada yuklash",
-        desc: "Kiritilgan barcha maydonlar qurilmada avtomatik saqlanib turadi — sahifa yangilansa yoki boshqa bo'limga o'tsangiz ham ma'lumot yo'qolmaydi. Yangi yoki mavjud mahsulot nomiga qarab bot darhol mos Kategoriya va Taminotchini 1-bosishda tavsiya qiladi. Qidiruv maydonidagi X tugmasi esa satrni bir zumda tozalaydi.",
+        title: "Jami summa, pachkadan donaga bo'lish, aqlli tavsiyalar va saqlash",
+        desc: "Kiritilgan barcha maydonlar qurilmada avtomatik saqlanib turadi — sahifa yangilansa yoki boshqa bo'limga o'tsangiz ham ma'lumot yo'qolmaydi. Agar tovar pachkada/qutida kelsa (masalan 57 000 so'm, ichida 50 dona), \"Pachka / qutidan donaga hisoblash\" tugmasini ochib yozing — 1 dona kelish narxi (1 140 so'm) va jami dona miqdori avtomatik to'ldiriladi. Yangi yoki mavjud mahsulot nomiga qarab bot darhol mos Kategoriya va Taminotchini 1-bosishda tavsiya qiladi.",
       },
     ],
   },

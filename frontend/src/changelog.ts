@@ -10,9 +10,19 @@ export const BUILD_COMMIT = typeof __APP_COMMIT__ === 'string' && __APP_COMMIT__
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    id: '2026-12-02-2254',
+    version: 'v1.21',
+    commit: BUILD_COMMIT,
+    datetime: '2026-12-02 22:54',
+    items: [
+      'Pachka / qutidan donaga bo\'lish hisoblagichi qo\'shildi (Qo\'shish, Nakladnoy va Tahrirlash oynalarida): masalan 57 000 so\'m kelib ichida 50 ta bo\'lsa, 1 dona kelish narxi (1 140 so\'m) va jami dona miqdori avtomatik to\'ldiriladi',
+      'AI Chat ham "pampers 57000 keldi ichida 50 ta dona" kabi buyruqlarda 1 dona kelish narxini avtomatik hisoblaydigan qilindi',
+    ],
+  },
+  {
     id: '2026-12-02-2248',
     version: 'v1.20',
-    commit: BUILD_COMMIT,
+    commit: '9d6569f',
     datetime: '2026-12-02 22:48',
     items: [
       'Bito.uz da yoki AI Chat da yangi taminotchi, kategoriya va mahsulot qo\'shilganda kesh muddati qisqartirildi (60 soniya) va bo\'limlar almashganda hamda "Yangilash" tugmasi bilan darhol ko\'rinadigan qilindi',

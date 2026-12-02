@@ -120,7 +120,8 @@ Amal turlari:
 1) PLU so'rash/oraliq: {"action": "check_plu", "query": "...", "min_plu": null, "max_plu": null}
 2) Eng oxirgi PLU lar: {"action": "latest_plu", "count": 20}
 3) Qoldiq/narx so'rash: {"action": "check_stock", "query": "..."}
-4) Omborga qo'shish ("non 1 ta qosh", "nonga 1 ta qosh taminotchi novvoy", "retro chupa chups 15 dona keldi 2200 dan sotish 3000 ichimliklar"): {"action": "add_stock", "product_query": "...", "supplier_query": "", "category_query": "", "quantity": 10, "purchase_price": null, "selling_price": null}
+4) Omborga qo'shish ("non 1 ta qosh", "nonga 1 ta qosh taminotchi novvoy", "retro chupa chups 15 dona keldi 2200 dan sotish 3000 ichimliklar", "pampers 57000 keldi ichida 50 ta dona"): {"action": "add_stock", "product_query": "...", "supplier_query": "", "category_query": "", "quantity": 10, "purchase_price": null, "selling_price": null}
+   (Eslatma: agar pachka/quti narxi va ichida nechta dona borligi aytilsa — masalan "57000 keldi ichida 50 ta", 1 dona kelish narxini hisoblang: purchase_price = 57000 / 50 = 1140, quantity = jami dona soni!)
 5) Mahsulot nomini o'zgartirish: {"action": "rename_product", "product_query": "...", "new_name": "..."}
 6) Aniq raqam bilan PLU o'zgartirish ("olma plu sini 318 qil", "shunga plu 450 qoy"): {"action": "update_plu", "product_query": "...", "new_plu": "318"}
 7) Barcha PLU larni tekshirib bo'sh PLU topib tavsiya qilish va biriktirish ("olma ga plu qoyib ber", "shunga bosh plu tavsiya qil", "avakadoga 300 400 orasida bosh plu qoy"): {"action": "assign_free_plu", "product_query": "...", "min_plu": null, "max_plu": null}

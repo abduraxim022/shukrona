@@ -22,6 +22,7 @@ import { Card, CardContent } from './ui/card';
 import { Input } from './ui/input';
 import { SearchSelect } from './ui/search-select';
 import BarcodeScannerModal from './BarcodeScannerModal';
+import PackCalculator from './PackCalculator';
 
 interface Props {
   meta: MetaData;
@@ -101,6 +102,7 @@ export default function AddProductTab({ meta, onRefreshMeta }: Props) {
   const [scanTarget, setScanTarget] = useState<'barcode' | 'search' | 'editQueue' | null>(null);
   const [uploading, setUploading] = useState(false);
   const [savingCatId, setSavingCatId] = useState(false);
+  const [packResetKey, setPackResetKey] = useState(0);
   const [status, setStatus] = useState('');
   const [statusOk, setStatusOk] = useState(true);
   const [showNoSupConfirm, setShowNoSupConfirm] = useState(false);
@@ -334,6 +336,7 @@ export default function AddProductTab({ meta, onRefreshMeta }: Props) {
       setQty('1');
       setCost('');
       setSell('');
+      setPackResetKey((k) => k + 1);
       setTimeout(() => nameInputRef.current?.focus(), 50);
     } else {
       if (!selectedExisting) {
@@ -377,6 +380,7 @@ export default function AddProductTab({ meta, onRefreshMeta }: Props) {
       setQty('1');
       setCost('');
       setSell('');
+      setPackResetKey((k) => k + 1);
     }
   }
 
@@ -797,6 +801,13 @@ export default function AddProductTab({ meta, onRefreshMeta }: Props) {
             </div>
           </div>
 
+          <PackCalculator
+            initialPackPrice={costNum}
+            resetKey={packResetKey}
+            onApplyCost={(unitCost) => setCost(String(unitCost))}
+            onApplyQty={(totalUnits) => setQty(String(totalUnits))}
+          />
+
           {qtyNum > 0 && costNum > 0 && (
             <div className="rounded-lg border border-zinc-200 dark:border-zinc-800 bg-zinc-50 dark:bg-zinc-950/60 px-3 py-2 flex items-center justify-between text-xs">
               <span className="text-zinc-500 dark:text-zinc-400">
@@ -1040,6 +1051,13 @@ export default function AddProductTab({ meta, onRefreshMeta }: Props) {
                 <Input type="number" placeholder="0" value={eqSell} onChange={(e) => setEqSell(e.target.value)} />
               </div>
             </div>
+
+            <PackCalculator
+              initialPackPrice={parseFloat(eqCost) || 0}
+              resetKey={editingIdx ?? -1}
+              onApplyCost={(unitCost) => setEqCost(String(unitCost))}
+              onApplyQty={(totalUnits) => setEqQty(String(totalUnits))}
+            />
 
             {(parseFloat(eqQty) || 0) > 0 && (parseFloat(eqCost) || 0) > 0 && (
               <div className="rounded-lg border border-zinc-200 dark:border-zinc-800 bg-zinc-50 dark:bg-zinc-950/60 px-3 py-2 flex items-center justify-between text-xs">

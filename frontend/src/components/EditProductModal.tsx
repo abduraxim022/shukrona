@@ -8,6 +8,7 @@ import { Button } from './ui/button';
 import { Input } from './ui/input';
 import { SearchSelect } from './ui/search-select';
 import BarcodeScannerModal from './BarcodeScannerModal';
+import PackCalculator from './PackCalculator';
 
 interface Props {
   product: Product | null;
@@ -181,6 +182,12 @@ export default function EditProductModal({ product, meta, onClose, onSaved }: Pr
               />
             </div>
           </div>
+          <PackCalculator
+            showPackCount={false}
+            initialPackPrice={parseFloat(edCost) || 0}
+            resetKey={liveProduct.id}
+            onApplyCost={(unitCost) => setEdCost(String(unitCost))}
+          />
           {(parseFloat(edCost) || 0) > 0 && (
             <div className="flex flex-wrap gap-1.5">
               {[10, 15, 20, 25, 30].map((pct) => {

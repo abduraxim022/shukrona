@@ -16,6 +16,7 @@ import { Card, CardContent } from './ui/card';
 import { Input, Select } from './ui/input';
 import { SearchSelect } from './ui/search-select';
 import BarcodeScannerModal from './BarcodeScannerModal';
+import PackCalculator from './PackCalculator';
 
 interface Props {
   meta: MetaData;
@@ -515,6 +516,12 @@ export default function InvoiceTab({ meta, onRefreshMeta }: Props) {
                       />
                     </div>
                   </div>
+
+                  <PackCalculator
+                    initialPackPrice={it.purchase_price}
+                    onApplyCost={(unitCost) => updateItem(idx, { purchase_price: unitCost })}
+                    onApplyQty={(totalUnits) => updateItem(idx, { quantity: totalUnits })}
+                  />
 
                   {it.quantity > 0 && it.purchase_price > 0 && (
                     <div className="flex items-center justify-between rounded-lg bg-zinc-50 dark:bg-zinc-950/60 border border-zinc-200 dark:border-zinc-800 px-2.5 py-1.5 text-xs">
