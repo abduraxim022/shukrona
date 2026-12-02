@@ -136,6 +136,8 @@ let isSyncing = false;
 let idbLoaded = false;
 let initPromise: Promise<void> | null = null;
 let syncPromise: Promise<void> | null = null;
+let syncSeq = 0;
+let mutationEpoch = 0;
 const listeners = new Set<() => void>();
 
 function notify() {
@@ -252,9 +254,12 @@ export async function initCatalog(): Promise<void> {
 
 export async function syncCatalog(force = false): Promise<void> {
   if (syncPromise && !force) return syncPromise;
+  const mySeq = ++syncSeq;
+  const startEpoch = mutationEpoch;
   isSyncing = true;
   notify();
   const run = (async () => {
+    let needResync = false;
     try {
       await initCatalog();
       const params = new URLSearchParams();
@@ -263,6 +268,12 @@ export async function syncCatalog(force = false): Promise<void> {
       const res = await apiFetch<{ unchanged: boolean; version: string; items?: Product[] }>(
         `/api/products/catalog?${params.toString()}`
       );
+      if (mySeq !== syncSeq) return;
+      if (startEpoch !== mutationEpoch) {
+        // Local state changed while this sync was in-flight; avoid overwriting with older snapshot
+        needResync = true;
+        return;
+      }
       if (!res.unchanged && Array.isArray(res.items)) {
         currentVersion = res.version || '';
         lastSyncedAt = Date.now();
@@ -279,9 +290,14 @@ export async function syncCatalog(force = false): Promise<void> {
     } catch {
       // Keep any cached IndexedDB catalog active offline or on transient network failure
     } finally {
-      isSyncing = false;
-      syncPromise = null;
-      notify();
+      if (mySeq === syncSeq) {
+        isSyncing = false;
+        syncPromise = null;
+        notify();
+        if (needResync) {
+          syncCatalog(false).catch(() => {});
+        }
+      }
     }
   })();
   syncPromise = run;
@@ -297,12 +313,22 @@ export function clearCatalog(): void {
   lastSyncedAt = 0;
   idbLoaded = false;
   initPromise = null;
+  syncPromise = null;
+  syncSeq++;
+  mutationEpoch++;
   clearStoredCatalog().catch(() => {});
   notify();
 }
 
-export function patchCatalogProduct(updated: Product): void {
+export function getCatalogProductLocal(id: string): Product | null {
+  return byId.get(id) || null;
+}
+
+export function patchCatalogProduct(updated: Product, newVersion?: string): void {
   if (!updated?.id) return;
+  mutationEpoch++;
+  if (newVersion) currentVersion = newVersion;
+  lastSyncedAt = Date.now();
   const list = catalogItems.map((x) => x.p);
   const idx = list.findIndex((p) => p.id === updated.id);
   if (idx >= 0) list[idx] = updated;
@@ -316,26 +342,36 @@ export function patchCatalogProduct(updated: Product): void {
   notify();
 }
 
-export function mergeCatalogProducts(fetched: Product[]): void {
-  if (!fetched.length || catalogItems.length === 0) return;
-  let changed = false;
+export function removeCatalogProduct(id: string, newVersion?: string): void {
+  if (!id) return;
+  mutationEpoch++;
+  if (newVersion) currentVersion = newVersion;
+  lastSyncedAt = Date.now();
+  const list = catalogItems.map((x) => x.p).filter((p) => p.id !== id);
+  buildIndexes(list);
+  writeStoredCatalog({
+    items: list,
+    version: currentVersion,
+    syncedAt: lastSyncedAt,
+  }).catch(() => {});
+  notify();
+}
+
+export function mergeCatalogProducts(fetched: Product[], newVersion?: string): void {
+  if (!fetched.length) return;
+  mutationEpoch++;
+  if (newVersion) currentVersion = newVersion;
+  lastSyncedAt = Date.now();
   const list = catalogItems.map((x) => x.p);
   for (const fp of fetched) {
     if (!fp?.id) continue;
     const idx = list.findIndex((p) => p.id === fp.id);
-    if (idx < 0) {
-      list.unshift(fp);
-      changed = true;
-    } else {
-      list[idx] = fp;
-      changed = true;
-    }
+    if (idx < 0) list.unshift(fp);
+    else list[idx] = fp;
   }
-  if (changed) {
-    buildIndexes(list);
-    writeStoredCatalog({ items: list, version: currentVersion, syncedAt: lastSyncedAt }).catch(() => {});
-    notify();
-  }
+  buildIndexes(list);
+  writeStoredCatalog({ items: list, version: currentVersion, syncedAt: lastSyncedAt }).catch(() => {});
+  notify();
 }
 
 export function isCatalogReady(): boolean {

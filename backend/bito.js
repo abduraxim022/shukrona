@@ -202,10 +202,11 @@ let allPricesMap = new Map(); // pid -> { cost, sell }
 let allPricesTs = 0;
 let allPricesComplete = false;
 let allPricesFetchPromise = null;
-let catalogVersion = 1;
+const serverBootId = Date.now().toString(36);
+let catalogSeq = 1;
 
 export function getCatalogVersion() {
-  return String(catalogVersion);
+  return `${serverBootId}-${catalogSeq}`;
 }
 
 export function getPricesQuick(productId) {
@@ -216,8 +217,30 @@ export function getCachedProductById(productId) {
   return productsById.get(productId) || null;
 }
 
-function bumpCatalogVersion() {
-  catalogVersion++;
+export function bumpCatalogVersion() {
+  catalogSeq++;
+}
+
+export async function refreshProductById(productId) {
+  if (!productId) return null;
+  productDetailsCache.delete(productId);
+  const prevPrice = allPricesMap.get(productId) || { cost: 0, sell: 0 };
+  const [prodRes, det] = await Promise.all([
+    bitoGet(`/product/get-by-id/${productId}`).catch(() => null),
+    getProductPricesAndSupplier(productId, false, true).catch(() => prevPrice),
+  ]);
+  const fresh = prodRes?.data || null;
+  const cost = Number(det?.cost || 0) || prevPrice.cost || 0;
+  const sell = Number(det?.sell || 0) || prevPrice.sell || 0;
+  if (cost > 0 || sell > 0) {
+    allPricesMap.set(productId, { cost, sell });
+  }
+  if (fresh) {
+    upsertCachedProduct(fresh);
+  } else {
+    bumpCatalogVersion();
+  }
+  return fresh || productsById.get(productId) || null;
 }
 
 function indexProduct(it) {
@@ -871,7 +894,7 @@ export async function createProduct({ name, barcode = '', unitId, purchasePrice 
 
   let created;
   let lastErr;
-  for (let attempt = 0; attempt < 3; attempt++) {
+  for (let attempt = 0; attempt < 4; attempt++) {
     try {
       created = (await bitoPost('/product/create', payload)).data || {};
       lastErr = null;
@@ -880,7 +903,14 @@ export async function createProduct({ name, barcode = '', unitId, purchasePrice 
       lastErr = e;
       const msg = String(e.message || '').toLowerCase();
       if (msg.includes('sku')) {
-        payload.sku = await getNextSku(Number(payload.sku) + 1);
+        if (attempt === 0) {
+          await getAllProductsCached(true).catch(() => {});
+          payload.sku = await getNextSku(Number(payload.sku) + 1);
+        } else if (attempt === 1) {
+          payload.sku = String(Math.floor(Date.now() % 9000000) + 1000000);
+        } else {
+          delete payload.sku;
+        }
         continue;
       }
       throw e;
@@ -892,6 +922,12 @@ export async function createProduct({ name, barcode = '', unitId, purchasePrice 
   if (cpid) {
     upsertCachedProduct(created);
     allPricesMap.set(cpid, { cost: costVal, sell: sellVal });
+    const full = await refreshProductById(cpid).catch(() => null);
+    if (costVal > 0 || sellVal > 0) {
+      const curPr = allPricesMap.get(cpid) || { cost: 0, sell: 0 };
+      allPricesMap.set(cpid, { cost: costVal || curPr.cost, sell: sellVal || curPr.sell });
+    }
+    if (full) return full;
   }
   return created;
 }
@@ -1035,8 +1071,23 @@ export async function createPurchase({ items, supplierId = '', note = '0709 mbt'
     if (!sid && sups.length) sid = sups[0]._id || sups[0].id || '';
   }
 
-  const validItems = (items || []).filter((it) => it && it.product_id && Number(it.amount) > 0);
-  if (!validItems.length) return {};
+  const rawValid = (items || []).filter((it) => it && it.product_id && Number(it.amount) > 0);
+  if (!rawValid.length) return {};
+
+  // Merge duplicate product_id rows so Bito purchase orders never reject duplicate lines
+  const mergedMap = new Map();
+  for (const it of rawValid) {
+    const pid = it.product_id;
+    const prev = mergedMap.get(pid);
+    if (!prev) {
+      mergedMap.set(pid, { ...it, amount: Number(it.amount) });
+    } else {
+      prev.amount += Number(it.amount);
+      if (Number(it.cost) > 0) prev.cost = Number(it.cost);
+      if (Number(it.selling_price) > 0) prev.selling_price = Number(it.selling_price);
+    }
+  }
+  const validItems = [...mergedMap.values()];
 
   const totalRaw = validItems.reduce((s, it) => s + Number(it.amount || 1) * Math.max(0, Number(it.cost) || 0), 0);
   let ratio = 1;
@@ -1091,8 +1142,9 @@ export async function createPurchase({ items, supplierId = '', note = '0709 mbt'
     const cachedProd = productsById.get(pid);
     if (cachedProd) {
       const addAmt = Number(it.amount || 0);
-      if (cachedProd._warehouses && typeof cachedProd._warehouses === 'object' && WAREHOUSE_ID && cachedProd._warehouses[WAREHOUSE_ID]) {
-        cachedProd._warehouses[WAREHOUSE_ID].amount = Number(cachedProd._warehouses[WAREHOUSE_ID].amount || 0) + addAmt;
+      if (cachedProd._warehouses && typeof cachedProd._warehouses === 'object' && !Array.isArray(cachedProd._warehouses) && WAREHOUSE_ID) {
+        const curW = cachedProd._warehouses[WAREHOUSE_ID] || { amount: 0 };
+        cachedProd._warehouses[WAREHOUSE_ID] = { ...curW, amount: Number(curW.amount || 0) + addAmt };
       } else if (Array.isArray(cachedProd.warehouses) && cachedProd.warehouses.length) {
         const w = cachedProd.warehouses.find((x) => (x.warehouse_id || x.warehouse?._id) === WAREHOUSE_ID) || cachedProd.warehouses[0];
         if (w) w.amount = Number(w.amount || 0) + addAmt;
@@ -1101,8 +1153,25 @@ export async function createPurchase({ items, supplierId = '', note = '0709 mbt'
       }
     }
   }
-  if (items.length) bumpCatalogVersion();
-  invalidateProductsCache(false);
+
+  // Re-fetch touched products in parallel (up to 20) so cache reflects exact Bito stock/prices
+  if (validItems.length <= 20) {
+    await Promise.all(
+      validItems.map(async (it) => {
+        const pid = it.product_id;
+        const knownPrice = allPricesMap.get(pid) || { cost: 0, sell: 0 };
+        await refreshProductById(pid).catch(() => null);
+        const afterPr = allPricesMap.get(pid) || { cost: 0, sell: 0 };
+        allPricesMap.set(pid, {
+          cost: knownPrice.cost > 0 ? knownPrice.cost : afterPr.cost,
+          sell: knownPrice.sell > 0 ? knownPrice.sell : afterPr.sell,
+        });
+      })
+    );
+  } else {
+    invalidateProductsCache(true);
+  }
+  bumpCatalogVersion();
   return res;
 }
 

@@ -102,6 +102,26 @@ async function enrichProduct(it, whNames, catMap, supMap, opts = true) {
   };
 }
 
+async function buildUpdatedProducts(productIds) {
+  const uniq = [...new Set((productIds || []).filter(Boolean))];
+  if (!uniq.length) return [];
+  const { whNames, catMap, supMap } = await getMaps();
+  const list = [];
+  for (const pid of uniq) {
+    const raw = bito.getCachedProductById(pid);
+    if (raw) {
+      list.push(
+        await enrichProduct(raw, whNames, catMap, supMap, {
+          withDetails: true,
+          needSupplier: false,
+          needCostFallback: false,
+        })
+      );
+    }
+  }
+  return list;
+}
+
 // ── Health & Root ──
 app.get('/', (_req, res) => res.json({ status: 'OK', service: 'Shukrona Taminot Node.js API' }));
 app.head('/', (_req, res) => res.status(200).end());
@@ -346,7 +366,14 @@ app.post('/api/products/create', requireAuth, async (req, res) => {
       });
       purchaseId = pRes._id || pRes.id || null;
     }
-    res.json({ ok: true, product_id: pid, purchase_id: purchaseId });
+    const updated_products = await buildUpdatedProducts([pid]);
+    res.json({
+      ok: true,
+      product_id: pid,
+      purchase_id: purchaseId,
+      updated_products,
+      catalog_version: bito.getCatalogVersion(),
+    });
   } catch (e) {
     res.status(500).json({ detail: e.message });
   }
@@ -363,7 +390,16 @@ app.post('/api/products/update', requireAuth, async (req, res) => {
       newCost: b.new_cost !== undefined && b.new_cost !== null ? Number(b.new_cost) : null,
       newSell: b.new_sell !== undefined && b.new_sell !== null ? Number(b.new_sell) : null,
     });
-    res.json({ ok: true, plu_saved: out.pluSaved, product: out.refetched, cost: out.cost, sell: out.sell });
+    const updated_products = await buildUpdatedProducts([b.product_id]);
+    res.json({
+      ok: true,
+      plu_saved: out.pluSaved,
+      product: out.refetched,
+      cost: out.cost,
+      sell: out.sell,
+      updated_products,
+      catalog_version: bito.getCatalogVersion(),
+    });
   } catch (e) {
     res.status(500).json({ detail: e.message });
   }
@@ -535,8 +571,10 @@ app.post('/api/invoice/submit', requireAuth, async (req, res) => {
     const umap = bito.unitMap(unitsList);
     const defaultUnitId = umap.dona || umap['шт'] || unitsList[0]?._id || unitsList[0]?.id || '';
 
-    const supplyItems = [];
+    const supplyEntries = [];
     const newOk = [], newFail = [], failedIndices = [];
+    const createdMap = new Map(); // idx -> pid
+    const touchedIds = [];
 
     for (let idx = 0; idx < items.length; idx++) {
       const it = items[idx];
@@ -559,8 +597,11 @@ app.post('/api/invoice/submit', requireAuth, async (req, res) => {
             plu: String(it.plu || '').trim(),
           });
           pid = created._id || created.id || '';
-          if (pid) newOk.push(it.ai_name);
-          else {
+          if (pid) {
+            newOk.push(it.ai_name);
+            createdMap.set(idx, pid);
+            touchedIds.push(pid);
+          } else {
             newFail.push(`${it.ai_name}: Bito mahsulot ID sini qaytarmadi`);
             failedIndices.push(idx);
             continue;
@@ -573,7 +614,9 @@ app.post('/api/invoice/submit', requireAuth, async (req, res) => {
       }
       const qtyNum = Number(it.quantity) || 0;
       if (pid && qtyNum > 0) {
-        supplyItems.push({
+        supplyEntries.push({
+          idx,
+          name: it.ai_name || '',
           product_id: pid,
           amount: qtyNum,
           cost: Math.max(0, Number(it.purchase_price) || 0),
@@ -582,33 +625,93 @@ app.post('/api/invoice/submit', requireAuth, async (req, res) => {
       }
     }
 
-    if (!supplyItems.length && newFail.length && !newOk.length) {
+    if (!supplyEntries.length && newFail.length && !newOk.length) {
       return res.status(400).json({
         detail: newFail.join(' | '),
         new_ok: newOk,
         new_fail: newFail,
         failed_indices: failedIndices,
+        created_products: Object.fromEntries(createdMap),
         count: 0,
       });
     }
 
     let purchaseId = null;
-    if (supplyItems.length) {
-      const pRes = await bito.createPurchase({
-        items: supplyItems,
-        supplierId: !supplier_id || supplier_id === 'none' ? '' : supplier_id,
-        discount: Number(discount || 0),
-        note: '0709 mbt',
-      });
-      purchaseId = pRes._id || pRes.id || null;
+    let purchaseCount = 0;
+    const sidClean = !supplier_id || supplier_id === 'none' ? '' : supplier_id;
+    const discNum = Number(discount || 0);
+
+    if (supplyEntries.length) {
+      try {
+        const pRes = await bito.createPurchase({
+          items: supplyEntries,
+          supplierId: sidClean,
+          discount: discNum,
+          note: '0709 mbt',
+        });
+        purchaseId = pRes._id || pRes.id || null;
+        purchaseCount = supplyEntries.length;
+        for (const s of supplyEntries) touchedIds.push(s.product_id);
+      } catch (batchErr) {
+        if (discNum <= 0 && supplyEntries.length > 1) {
+          for (const s of supplyEntries) {
+            try {
+              const oneRes = await bito.createPurchase({
+                items: [s],
+                supplierId: sidClean,
+                discount: 0,
+                note: '0709 mbt',
+              });
+              if (!purchaseId) purchaseId = oneRes._id || oneRes.id || null;
+              purchaseCount++;
+              touchedIds.push(s.product_id);
+            } catch (oneErr) {
+              newFail.push(`${s.name || s.product_id}: ${oneErr.message}`);
+              failedIndices.push(s.idx);
+            }
+          }
+        } else {
+          for (const s of supplyEntries) failedIndices.push(s.idx);
+          const updated_products = await buildUpdatedProducts(touchedIds);
+          return res.status(400).json({
+            detail: batchErr.message,
+            new_ok: newOk,
+            new_fail: [...newFail, batchErr.message],
+            failed_indices: [...new Set(failedIndices)],
+            created_products: Object.fromEntries(createdMap),
+            updated_products,
+            catalog_version: bito.getCatalogVersion(),
+            count: 0,
+          });
+        }
+      }
     }
+
+    const updated_products = await buildUpdatedProducts(touchedIds);
+    const allFailed = purchaseCount === 0 && newFail.length > 0 && newOk.length === 0;
+    if (allFailed) {
+      return res.status(400).json({
+        detail: newFail.join(' | '),
+        new_ok: newOk,
+        new_fail: newFail,
+        failed_indices: [...new Set(failedIndices)],
+        created_products: Object.fromEntries(createdMap),
+        updated_products,
+        catalog_version: bito.getCatalogVersion(),
+        count: 0,
+      });
+    }
+
     res.json({
       ok: newFail.length === 0,
       new_ok: newOk,
       new_fail: newFail,
-      failed_indices: failedIndices,
+      failed_indices: [...new Set(failedIndices)],
+      created_products: Object.fromEntries(createdMap),
       purchase_id: purchaseId,
-      count: supplyItems.length,
+      count: purchaseCount || newOk.length,
+      updated_products,
+      catalog_version: bito.getCatalogVersion(),
     });
   } catch (e) {
     res.status(500).json({ detail: e.message });
@@ -946,7 +1049,8 @@ app.post('/api/chat/confirm', requireAuth, async (req, res) => {
         supplierId: !d.sup_id || d.sup_id === 'none' ? '' : d.sup_id,
         note: '0709 mbt',
       });
-      return res.json({ ok: true, reply: `${d.name} ga +${d.qty} qo'shildi.` });
+      const updated_products = await buildUpdatedProducts([d.product_id]);
+      return res.json({ ok: true, reply: `${d.name} ga +${d.qty} qo'shildi.`, updated_products, catalog_version: bito.getCatalogVersion() });
     }
 
     const p = pendingChat.get(req.body?.confirm_id);
@@ -963,17 +1067,22 @@ app.post('/api/chat/confirm', requireAuth, async (req, res) => {
         supplierId: p.supId,
         note: '0709 mbt',
       });
-      return res.json({ ok: true, reply: `${p.name} ga +${p.qty} qo'shildi.` });
+      const updated_products = await buildUpdatedProducts([p.productId]);
+      return res.json({ ok: true, reply: `${p.name} ga +${p.qty} qo'shildi.`, updated_products, catalog_version: bito.getCatalogVersion() });
     }
     if (p.action === 'rename_product') {
       await bito.updateProduct(p.id, { newName: p.newName });
-      return res.json({ ok: true, reply: `Nom o'zgartirildi: ${p.newName}` });
+      const updated_products = await buildUpdatedProducts([p.id]);
+      return res.json({ ok: true, reply: `Nom o'zgartirildi: ${p.newName}`, updated_products, catalog_version: bito.getCatalogVersion() });
     }
     if (p.action === 'update_plu') {
       const out = await bito.updateProduct(p.id, { newPlu: p.newPlu });
+      const updated_products = await buildUpdatedProducts([p.id]);
       return res.json({
         ok: true,
         reply: out.pluSaved ? `PLU yangilandi: ${p.newPlu}` : `Bito API PLU ni saqlashga ruxsat bermadi. Bito.uz dan ${p.newPlu} ni kiriting.`,
+        updated_products,
+        catalog_version: bito.getCatalogVersion(),
       });
     }
     if (p.action === 'move_category') {
@@ -983,8 +1092,8 @@ app.post('/api/chat/confirm', requireAuth, async (req, res) => {
         cid = nc._id || nc.id || '';
       }
       for (const pid of p.ids) await bito.updateProduct(pid, { newCategoryId: cid });
-      bito.invalidateProductsCache();
-      return res.json({ ok: true, reply: `${p.ids.length} ta mahsulot "${p.catName}" kategoriyasiga o'tkazildi.` });
+      const updated_products = await buildUpdatedProducts(p.ids);
+      return res.json({ ok: true, reply: `${p.ids.length} ta mahsulot "${p.catName}" kategoriyasiga o'tkazildi.`, updated_products, catalog_version: bito.getCatalogVersion() });
     }
     if (p.action === 'create_supplier') {
       await bito.createSupplier(p.name, p.phone);
@@ -1000,11 +1109,12 @@ app.post('/api/chat/confirm', requireAuth, async (req, res) => {
     }
     if (p.action === 'update_price') {
       await bito.updateProduct(p.id, { newCost: p.newCost, newSell: p.newSell });
-      return res.json({ ok: true, reply: `${p.name} narxi yangilandi.` });
+      const updated_products = await buildUpdatedProducts([p.id]);
+      return res.json({ ok: true, reply: `${p.name} narxi yangilandi.`, updated_products, catalog_version: bito.getCatalogVersion() });
     }
     if (p.action === 'delete_product') {
       await bito.deleteProduct(p.id);
-      return res.json({ ok: true, reply: `${p.name} o'chirildi.` });
+      return res.json({ ok: true, reply: `${p.name} o'chirildi.`, deleted_id: p.id, catalog_version: bito.getCatalogVersion() });
     }
     if (p.action === 'capitalize_products') {
       for (let i = 0; i < p.targets.length; i += 5) {

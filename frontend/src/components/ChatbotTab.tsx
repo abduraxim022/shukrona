@@ -2,7 +2,7 @@ import { useRef, useState } from 'react';
 import { AlertTriangle, Bot, Check, CheckCheck, Loader2, Send, SkipForward, X } from 'lucide-react';
 import { apiFetch, fmt } from '../api';
 import type { ChatAddDraft, ChatConfirm, ChatMessage, MetaData, Product, SalesReport } from '../api';
-import { syncCatalog } from '../catalog';
+import { mergeCatalogProducts, removeCatalogProduct, syncCatalog } from '../catalog';
 import { toast } from '../toast';
 import { Badge } from './ui/badge';
 import { Button } from './ui/button';
@@ -79,7 +79,13 @@ export default function ChatbotTab({ meta }: Props) {
   async function handleConfirm(msgIdx: number, confirmId: string, approve: boolean) {
     setBusyKey(confirmId);
     try {
-      const res = await apiFetch<{ ok?: boolean; reply: string }>('/api/chat/confirm', {
+      const res = await apiFetch<{
+        ok?: boolean;
+        reply: string;
+        updated_products?: Product[];
+        deleted_id?: string;
+        catalog_version?: string;
+      }>('/api/chat/confirm', {
         method: 'POST',
         body: JSON.stringify({ confirm_id: confirmId, approve }),
       });
@@ -96,6 +102,8 @@ export default function ChatbotTab({ meta }: Props) {
       if (approve) {
         if (res.ok === false) toast.error('Tasdiqlanmadi', res.reply);
         else toast.success('Bajarildi', res.reply);
+        if (res.updated_products?.length) mergeCatalogProducts(res.updated_products, res.catalog_version);
+        if (res.deleted_id) removeCatalogProduct(res.deleted_id, res.catalog_version);
         syncCatalog(false);
       } else {
         toast.info('Bekor qilindi');
@@ -154,12 +162,17 @@ export default function ChatbotTab({ meta }: Props) {
     const key = `draft-${msgIdx}-${draftIdx}`;
     setBusyKey(key);
     try {
-      const res = await apiFetch<{ reply: string }>('/api/chat/confirm', {
+      const res = await apiFetch<{
+        reply: string;
+        updated_products?: Product[];
+        catalog_version?: string;
+      }>('/api/chat/confirm', {
         method: 'POST',
         body: JSON.stringify({ direct_add: draft }),
       });
       updateDraft(msgIdx, draftIdx, { resolved: res.reply });
       toast.success("Qo'shildi", res.reply);
+      if (res.updated_products?.length) mergeCatalogProducts(res.updated_products, res.catalog_version);
       syncCatalog(false);
     } catch (e: any) {
       toast.error('Xato yuz berdi', e.message);

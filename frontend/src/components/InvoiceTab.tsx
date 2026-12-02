@@ -210,6 +210,9 @@ export default function InvoiceTab({ meta }: Props) {
         new_ok: string[];
         new_fail: string[];
         failed_indices?: number[];
+        created_products?: Record<string, string>;
+        updated_products?: Product[];
+        catalog_version?: string;
         purchase_id: string;
         count: number;
       }>('/api/invoice/submit', {
@@ -233,6 +236,10 @@ export default function InvoiceTab({ meta }: Props) {
           discount: parseFloat(discount) || 0,
         }),
       });
+      if (res.updated_products?.length) {
+        mergeCatalogProducts(res.updated_products, res.catalog_version);
+      }
+      const createdMap = res.created_products || {};
       if (res.new_fail?.length) {
         const failedActiveSet = new Set(res.failed_indices || []);
         const failedOrigSet = new Set(
@@ -240,8 +247,16 @@ export default function InvoiceTab({ meta }: Props) {
             .filter((_, actIdx) => failedActiveSet.has(actIdx))
             .map((e) => e.origIdx)
         );
+        const createdOrigMap = new Map<number, string>();
+        activeEntries.forEach(({ origIdx }, actIdx) => {
+          if (createdMap[String(actIdx)]) createdOrigMap.set(origIdx, createdMap[String(actIdx)]);
+        });
         if (failedOrigSet.size > 0) {
-          setItems((prev) => prev.filter((_, i) => failedOrigSet.has(i)));
+          setItems((prev) =>
+            prev
+              .map((it, i) => (createdOrigMap.has(i) ? { ...it, is_new: false, matched_id: createdOrigMap.get(i)! } : it))
+              .filter((_, i) => failedOrigSet.has(i))
+          );
         }
         setResultOk(false);
         const errText = `Ayrim mahsulotlarda xato: ${res.new_fail.join('; ')}`;
@@ -258,6 +273,10 @@ export default function InvoiceTab({ meta }: Props) {
       }
       syncCatalog(false);
     } catch (err: any) {
+      const errData = err?.data || {};
+      if (Array.isArray(errData.updated_products) && errData.updated_products.length) {
+        mergeCatalogProducts(errData.updated_products, errData.catalog_version);
+      }
       setResultOk(false);
       setResultMsg(err.message);
       toast.error('Bito.uz ga kiritishda xato', err.message);

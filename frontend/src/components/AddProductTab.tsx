@@ -5,11 +5,13 @@ import type { MetaData, Product } from '../api';
 import { toast } from '../toast';
 import {
   findCatalogBarcodeLocal,
+  getCatalogProductLocal,
   isCatalogReady,
   mergeCatalogProducts,
   patchCatalogProduct,
   searchCatalogLocal,
   syncCatalog,
+  useCatalogStatus,
 } from '../catalog';
 import { Badge } from './ui/badge';
 import { Button } from './ui/button';
@@ -83,6 +85,7 @@ export default function AddProductTab({ meta }: Props) {
   const nameInputRef = useRef<HTMLInputElement>(null);
   const searchSeqRef = useRef(0);
   const supplierBoxRef = useRef<HTMLDivElement>(null);
+  const catStatus = useCatalogStatus();
 
   useEffect(() => {
     localStorage.setItem(QUEUE_KEY, JSON.stringify(queue));
@@ -188,7 +191,12 @@ export default function AddProductTab({ meta }: Props) {
     if (q.length < 2) return;
     const t = setTimeout(() => { findExisting(q); }, 160);
     return () => clearTimeout(t);
-  }, [searchQ, isNew]);
+  }, [searchQ, isNew, catStatus.version, catStatus.syncedAt]);
+
+  useEffect(() => {
+    if (!isCatalogReady()) return;
+    setSelectedExisting((cur) => (cur ? (getCatalogProductLocal(cur.id) || cur) : null));
+  }, [catStatus.version, catStatus.syncedAt]);
 
   function handleAddToQueue() {
     setStatus('');
@@ -358,6 +366,9 @@ export default function AddProductTab({ meta }: Props) {
         new_ok: string[];
         new_fail: string[];
         failed_indices?: number[];
+        created_products?: Record<string, string>;
+        updated_products?: Product[];
+        catalog_version?: string;
         count: number;
       }>('/api/invoice/submit', {
         method: 'POST',
@@ -380,10 +391,18 @@ export default function AddProductTab({ meta }: Props) {
           discount: 0,
         }),
       });
+      if (res.updated_products?.length) {
+        mergeCatalogProducts(res.updated_products, res.catalog_version);
+      }
       const failedSet = new Set(res.failed_indices || []);
+      const createdMap = res.created_products || {};
       if (res.new_fail?.length) {
         if (failedSet.size > 0) {
-          setQueue((prev) => prev.filter((_, i) => failedSet.has(i)));
+          setQueue((prev) =>
+            prev
+              .map((it, i) => (createdMap[String(i)] ? { ...it, is_new: false, matched_id: createdMap[String(i)] } : it))
+              .filter((_, i) => failedSet.has(i))
+          );
         }
         setStatusOk(false);
         setStatus(`Xato (${res.new_fail.length} ta): ${res.new_fail.join('; ')}`);
@@ -397,6 +416,16 @@ export default function AddProductTab({ meta }: Props) {
       }
       syncCatalog(false);
     } catch (e: any) {
+      const errData = e?.data || {};
+      if (Array.isArray(errData.updated_products) && errData.updated_products.length) {
+        mergeCatalogProducts(errData.updated_products, errData.catalog_version);
+      }
+      const createdMap = errData.created_products || {};
+      if (Object.keys(createdMap).length) {
+        setQueue((prev) =>
+          prev.map((it, i) => (createdMap[String(i)] ? { ...it, is_new: false, matched_id: createdMap[String(i)] } : it))
+        );
+      }
       setStatusOk(false);
       setStatus(e.message);
       toast.error('Bitoga yuklashda xato', e.message);

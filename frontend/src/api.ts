@@ -141,7 +141,9 @@ export async function apiFetch<T = any>(path: string, init: RequestInit = {}): P
   }
   const data = await res.json().catch(() => ({}));
   if (!res.ok) {
-    throw new Error(data.detail || data.message || `Xato (${res.status})`);
+    const err = new Error(data.detail || data.message || `Xato (${res.status})`);
+    (err as any).data = data;
+    throw err;
   }
   return data as T;
 }

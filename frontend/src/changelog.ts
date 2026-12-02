@@ -8,6 +8,16 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    id: '2026-12-02-2150',
+    version: 'v1.13',
+    commit: 'latest',
+    datetime: '2026-12-02 21:50',
+    items: [
+      'Bito.uz ga bittada yuklash barqarorlashtirildi: takroriy mahsulotlar birlashtiriladi, SKU to\'qnashuvlari avtomatik hal qilinadi va partiya xatosida qolgan tovarlar ham yuklanadi',
+      'Kesh yangilanishi to\'liq tuzatildi: yangi qo\'shilgan yoki yangilangan mahsulotlar darhol Bito dan qayta o\'qilib Ombor va Qo\'shish qidiruvlarida darhol ko\'rinadi',
+    ],
+  },
+  {
     id: '2026-12-02-1440',
     version: 'v1.12',
     commit: 'latest',

@@ -4,6 +4,7 @@ import { apiFetch, fmt } from '../api';
 import type { MetaData, Product } from '../api';
 import {
   findCatalogBarcodeLocal,
+  getCatalogProductLocal,
   isCatalogReady,
   mergeCatalogProducts,
   patchCatalogProduct,
@@ -122,7 +123,12 @@ export default function WarehouseTab({ meta, onRefreshMeta }: Props) {
       runSearch(q);
     }, 220);
     return () => clearTimeout(timer);
-  }, [query, mode, catStatus.count]);
+  }, [query, mode, catStatus.version, catStatus.syncedAt]);
+
+  useEffect(() => {
+    if (mode === 'search' || !items.length || !isCatalogReady()) return;
+    setItems((prev) => prev.map((it) => getCatalogProductLocal(it.id) || it));
+  }, [catStatus.version, catStatus.syncedAt]);
 
   async function loadByCategory(cid: string) {
     setSelectedCat(cid);
@@ -131,6 +137,7 @@ export default function WarehouseTab({ meta, onRefreshMeta }: Props) {
     setMsg('');
     try {
       const res = await apiFetch<{ items: Product[] }>(`/api/products/by-category?category_id=${encodeURIComponent(cid)}`);
+      if (res.items.length) mergeCatalogProducts(res.items);
       setItems(res.items);
       if (!res.items.length) setMsg('Bu kategoriyada mahsulot topilmadi.');
     } catch (e: any) {
@@ -147,6 +154,7 @@ export default function WarehouseTab({ meta, onRefreshMeta }: Props) {
     setMsg('');
     try {
       const res = await apiFetch<{ items: Product[] }>(`/api/products/by-supplier?supplier_id=${encodeURIComponent(sid)}`);
+      if (res.items.length) mergeCatalogProducts(res.items);
       setItems(res.items);
       if (!res.items.length) setMsg('Bu taminotchida mahsulot topilmadi.');
     } catch (e: any) {
@@ -167,6 +175,7 @@ export default function WarehouseTab({ meta, onRefreshMeta }: Props) {
         if (pluMax.trim()) params.set('max_plu', pluMax.trim());
       }
       const res = await apiFetch<{ items: Product[] }>(`/api/products/plu?${params.toString()}`);
+      if (res.items.length) mergeCatalogProducts(res.items);
       setItems(res.items);
       if (!res.items.length) setMsg('PLU kodlar topilmadi.');
     } catch (e: any) {
@@ -208,7 +217,14 @@ export default function WarehouseTab({ meta, onRefreshMeta }: Props) {
     const costChanged = edCost.trim() !== origCostStr;
     const sellChanged = edSell.trim() !== origSellStr;
     try {
-      const res = await apiFetch<{ ok: boolean; plu_saved: boolean; cost?: number; sell?: number }>('/api/products/update', {
+      const res = await apiFetch<{
+        ok: boolean;
+        plu_saved: boolean;
+        cost?: number;
+        sell?: number;
+        updated_products?: Product[];
+        catalog_version?: string;
+      }>('/api/products/update', {
         method: 'POST',
         body: JSON.stringify({
           product_id: editing.id,
@@ -220,7 +236,7 @@ export default function WarehouseTab({ meta, onRefreshMeta }: Props) {
           new_sell: sellChanged ? (edSell.trim() === '' ? 0 : (parseFloat(edSell) || 0)) : null,
         }),
       });
-      const updatedProd: Product = {
+      const updatedProd: Product = res.updated_products?.[0] || {
         ...editing,
         name: edName.trim(),
         plu: res.plu_saved ? edPlu.trim() : editing.plu,
@@ -232,7 +248,7 @@ export default function WarehouseTab({ meta, onRefreshMeta }: Props) {
         sell: sellChanged ? (res.sell ?? (parseFloat(edSell) || 0)) : editing.sell,
       };
       setItems((prev) => prev.map((it) => (it.id === editing.id ? updatedProd : it)));
-      patchCatalogProduct(updatedProd);
+      patchCatalogProduct(updatedProd, res.catalog_version);
       if (!res.plu_saved) {
         toast.info("Saqlandi (PLU dan tashqari)", "Bito API mavjud mahsulot PLU sini yangilashga ruxsat bermadi.");
       } else {
