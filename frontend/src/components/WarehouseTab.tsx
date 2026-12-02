@@ -7,7 +7,6 @@ import {
   getCatalogProductLocal,
   isCatalogReady,
   mergeCatalogProducts,
-  patchCatalogProduct,
   searchCatalogLocal,
   syncCatalog,
   useCatalogStatus,
@@ -19,6 +18,7 @@ import { Card, CardContent } from './ui/card';
 import { Input } from './ui/input';
 import { SearchSelect } from './ui/search-select';
 import BarcodeScannerModal from './BarcodeScannerModal';
+import EditProductModal from './EditProductModal';
 
 interface Props {
   meta: MetaData;
@@ -38,16 +38,9 @@ export default function WarehouseTab({ meta, onRefreshMeta }: Props) {
   const [items, setItems] = useState<Product[]>([]);
   const [loading, setLoading] = useState(false);
   const [msg, setMsg] = useState('');
-  const [scanFor, setScanFor] = useState<'search' | 'edit' | null>(null);
+  const [scanForSearch, setScanForSearch] = useState(false);
 
   const [editing, setEditing] = useState<Product | null>(null);
-  const [edName, setEdName] = useState('');
-  const [edPlu, setEdPlu] = useState('');
-  const [edBarcode, setEdBarcode] = useState('');
-  const [edCat, setEdCat] = useState('');
-  const [edCost, setEdCost] = useState('');
-  const [edSell, setEdSell] = useState('');
-  const [saving, setSaving] = useState(false);
   const searchSeqRef = useRef(0);
   const catStatus = useCatalogStatus();
 
@@ -185,85 +178,6 @@ export default function WarehouseTab({ meta, onRefreshMeta }: Props) {
     }
   }
 
-  function openEdit(p: Product) {
-    setEditing(p);
-    setEdName(p.name);
-    setEdPlu(p.plu);
-    setEdBarcode(p.barcode);
-    setEdCat(p.category_id);
-    setEdCost(p.cost > 0 ? String(p.cost) : '');
-    setEdSell(p.sell > 0 ? String(p.sell) : '');
-    if (p.cost === 0 || !p.supplier_names.length) {
-      const pid = p.id;
-      apiFetch<{ item: Product | null }>(`/api/products/by-id?id=${encodeURIComponent(pid)}`)
-        .then((res) => {
-          const fresh = res.item;
-          if (!fresh) return;
-          patchCatalogProduct(fresh);
-          setItems((prev) => prev.map((it) => (it.id === pid ? fresh : it)));
-          setEditing((cur) => (cur && cur.id === pid ? fresh : cur));
-          setEdCost((curVal) => (!curVal && fresh.cost > 0 ? String(fresh.cost) : curVal));
-          setEdSell((curVal) => (!curVal && fresh.sell > 0 ? String(fresh.sell) : curVal));
-        })
-        .catch(() => {});
-    }
-  }
-
-  async function saveEdit() {
-    if (!editing) return;
-    setSaving(true);
-    const origCostStr = editing.cost > 0 ? String(editing.cost) : '';
-    const origSellStr = editing.sell > 0 ? String(editing.sell) : '';
-    const costChanged = edCost.trim() !== origCostStr;
-    const sellChanged = edSell.trim() !== origSellStr;
-    try {
-      const res = await apiFetch<{
-        ok: boolean;
-        plu_saved: boolean;
-        cost?: number;
-        sell?: number;
-        updated_products?: Product[];
-        catalog_version?: string;
-      }>('/api/products/update', {
-        method: 'POST',
-        body: JSON.stringify({
-          product_id: editing.id,
-          new_name: edName.trim(),
-          new_plu: edPlu.trim() !== editing.plu ? edPlu.trim() : null,
-          new_barcode: edBarcode.trim(),
-          new_category_id: edCat || null,
-          new_cost: costChanged ? (edCost.trim() === '' ? 0 : (parseFloat(edCost) || 0)) : null,
-          new_sell: sellChanged ? (edSell.trim() === '' ? 0 : (parseFloat(edSell) || 0)) : null,
-        }),
-      });
-      const updatedProd: Product = res.updated_products?.[0] || {
-        ...editing,
-        name: edName.trim(),
-        plu: res.plu_saved ? edPlu.trim() : editing.plu,
-        barcode: edBarcode.trim(),
-        barcodes: edBarcode.trim() ? [edBarcode.trim()] : [],
-        category_id: edCat,
-        category_name: meta.categories.find((c) => c.id === edCat)?.name || editing.category_name,
-        cost: costChanged ? (res.cost ?? (parseFloat(edCost) || 0)) : editing.cost,
-        sell: sellChanged ? (res.sell ?? (parseFloat(edSell) || 0)) : editing.sell,
-      };
-      setItems((prev) => prev.map((it) => (it.id === editing.id ? updatedProd : it)));
-      patchCatalogProduct(updatedProd, res.catalog_version);
-      if (!res.plu_saved) {
-        toast.info("Saqlandi (PLU dan tashqari)", "Bito API mavjud mahsulot PLU sini yangilashga ruxsat bermadi.");
-      } else {
-        toast.success('Saqlandi', updatedProd.name);
-      }
-      setEditing(null);
-      onRefreshMeta();
-      syncCatalog(false);
-    } catch (e: any) {
-      toast.error('Saqlashda xato', e.message);
-    } finally {
-      setSaving(false);
-    }
-  }
-
   async function capitalizeScope() {
     setLoading(true);
     try {
@@ -356,7 +270,7 @@ export default function WarehouseTab({ meta, onRefreshMeta }: Props) {
                     </button>
                   )}
                 </div>
-                <Button variant="outline" size="icon" onClick={() => setScanFor('search')} title="Shtrix-kod skaneri">
+                <Button variant="outline" size="icon" onClick={() => setScanForSearch(true)} title="Shtrix-kod skaneri">
                   <Camera className="h-4 w-4" />
                 </Button>
                 <Button size="icon" onClick={() => runSearch(undefined, true)} disabled={loading}>
@@ -452,7 +366,7 @@ export default function WarehouseTab({ meta, onRefreshMeta }: Props) {
                     <h3 className="text-sm font-semibold text-zinc-900 dark:text-zinc-100 leading-snug">{p.name}</h3>
                     {p.sku && <span className="text-[11px] text-zinc-400 dark:text-zinc-500">SKU: {p.sku}</span>}
                   </div>
-                  <Button variant="ghost" size="sm" onClick={() => openEdit(p)} className="h-8 w-8 p-0">
+                  <Button variant="ghost" size="sm" onClick={() => setEditing(p)} className="h-8 w-8 p-0">
                     <Pencil className="h-3.5 w-3.5" />
                   </Button>
                 </div>
@@ -512,107 +426,23 @@ export default function WarehouseTab({ meta, onRefreshMeta }: Props) {
         })}
       </div>
 
-      {/* Edit Dialog */}
-      {editing && (
-        <div
-          className="fixed inset-0 z-50 bg-black/50 dark:bg-black/70 backdrop-blur-xs flex items-end sm:items-center justify-center sm:p-4"
-          onClick={() => setEditing(null)}
-        >
-          <div
-            className="w-full max-w-md bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 rounded-t-2xl sm:rounded-2xl p-4 flex flex-col gap-3 max-h-[90dvh] overflow-y-auto"
-            onClick={(e) => e.stopPropagation()}
-          >
-            <div className="flex items-center justify-between">
-              <span className="text-sm font-semibold">Mahsulotni tahrirlash</span>
-              <Button variant="ghost" size="sm" onClick={() => setEditing(null)}>
-                <X className="h-4 w-4" />
-              </Button>
-            </div>
-            <div>
-              <label className="text-xs font-medium text-zinc-500 dark:text-zinc-400 mb-1 block">Nomi</label>
-              <Input
-                value={edName}
-                onChange={(e) => {
-                  const v = e.target.value;
-                  setEdName(v ? v[0].toUpperCase() + v.slice(1) : '');
-                }}
-              />
-            </div>
-            <div>
-              <label className="text-xs font-medium text-zinc-500 dark:text-zinc-400 mb-1 block">PLU kodi</label>
-              <Input value={edPlu} onChange={(e) => setEdPlu(e.target.value)} />
-            </div>
-            <div>
-              <label className="text-xs font-medium text-zinc-500 dark:text-zinc-400 mb-1 block">Shtrix-kod</label>
-              <div className="flex gap-2">
-                <Input value={edBarcode} onChange={(e) => setEdBarcode(e.target.value)} />
-                <Button variant="outline" size="icon" onClick={() => setScanFor('edit')}>
-                  <Camera className="h-4 w-4" />
-                </Button>
-              </div>
-            </div>
-            <div>
-              <label className="text-xs font-medium text-zinc-500 dark:text-zinc-400 mb-1 block">Kategoriya</label>
-              <SearchSelect
-                value={edCat}
-                onChange={setEdCat}
-                emptyOption={{ value: '', label: 'Kategoriyasiz' }}
-                options={meta.categories.map((c) => ({ value: c.id, label: c.name }))}
-                searchPlaceholder="Kategoriya qidirish..."
-              />
-            </div>
-            <div className="grid grid-cols-2 gap-2">
-              <div>
-                <label className="text-xs font-medium text-zinc-500 dark:text-zinc-400 mb-1 block">Kelish narxi (so'm)</label>
-                <Input
-                  type="number"
-                  placeholder="0"
-                  value={edCost}
-                  onChange={(e) => setEdCost(e.target.value)}
-                />
-              </div>
-              <div>
-                <label className="text-xs font-medium text-zinc-500 dark:text-zinc-400 mb-1 block">Sotish narxi (so'm)</label>
-                <Input
-                  type="number"
-                  placeholder="0"
-                  value={edSell}
-                  onChange={(e) => setEdSell(e.target.value)}
-                />
-              </div>
-            </div>
-            {(parseFloat(edCost) || 0) > 0 && (
-              <div className="flex flex-wrap gap-1.5">
-                {[10, 15, 20, 25, 30].map((pct) => {
-                  const v = Math.round(((parseFloat(edCost) || 0) * (1 + pct / 100)) / 100) * 100;
-                  return (
-                    <Button key={pct} type="button" variant="outline" size="sm" onClick={() => setEdSell(String(v))}>
-                      +{pct}% ({fmt(v)})
-                    </Button>
-                  );
-                })}
-              </div>
-            )}
-            <div className="flex justify-end gap-2 pt-2">
-              <Button variant="outline" onClick={() => setEditing(null)}>Bekor qilish</Button>
-              <Button onClick={saveEdit} disabled={saving}>{saving ? 'Saqlanmoqda...' : 'Saqlash'}</Button>
-            </div>
-          </div>
-        </div>
-      )}
+      <EditProductModal
+        product={editing}
+        meta={meta}
+        onClose={() => setEditing(null)}
+        onSaved={(updatedProd) => {
+          setItems((prev) => prev.map((it) => (it.id === updatedProd.id ? updatedProd : it)));
+          onRefreshMeta();
+        }}
+      />
 
-      {scanFor && (
+      {scanForSearch && (
         <BarcodeScannerModal
-          onClose={() => setScanFor(null)}
+          onClose={() => setScanForSearch(false)}
           onDetected={(code) => {
-            if (scanFor === 'search') {
-              setQuery(code);
-              setScanFor(null);
-              runSearch(code);
-            } else {
-              setEdBarcode(code);
-              setScanFor(null);
-            }
+            setQuery(code);
+            setScanForSearch(false);
+            runSearch(code);
           }}
         />
       )}

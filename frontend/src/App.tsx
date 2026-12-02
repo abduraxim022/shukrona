@@ -388,7 +388,7 @@ export default function App() {
             {tab === 'warehouse' && <WarehouseTab meta={meta} onRefreshMeta={loadMeta} />}
             {tab === 'invoice' && <InvoiceTab meta={meta} />}
             {tab === 'add' && <AddProductTab meta={meta} />}
-            {tab === 'dashboard' && <DashboardTab />}
+            {tab === 'dashboard' && <DashboardTab meta={meta} onRefreshMeta={loadMeta} />}
             {tab === 'chat' && <ChatbotTab meta={meta} onOpenDashboard={() => setTab('dashboard')} />}
           </>
         )}

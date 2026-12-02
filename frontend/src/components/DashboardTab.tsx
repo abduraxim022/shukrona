@@ -8,17 +8,20 @@ import {
   Folder,
   Loader2,
   PackageX,
+  Pencil,
   Receipt,
   RefreshCw,
   TrendingUp,
   Users,
 } from 'lucide-react';
 import { apiFetch, fmt } from '../api';
-import type { DashboardData, DashboardProblemItem } from '../api';
+import type { DashboardData, DashboardProblemItem, MetaData, Product } from '../api';
+import { getCatalogProductLocal } from '../catalog';
 import { toast } from '../toast';
 import { Badge } from './ui/badge';
 import { Button } from './ui/button';
 import { Card, CardContent } from './ui/card';
+import EditProductModal from './EditProductModal';
 
 type Period = 'today' | 'yesterday' | 'week' | 'month';
 type SubTab = 'overview' | 'products' | 'problems';
@@ -32,15 +35,121 @@ const PERIODS: { id: Period; label: string }[] = [
   { id: 'month', label: 'Shu oy' },
 ];
 
+interface Props {
+  meta: MetaData;
+  onRefreshMeta?: () => void;
+}
+
 const clientCache = new Map<Period, { ts: number; data: DashboardData }>();
 
-export default function DashboardTab() {
+function reclassifyProblem(prev: DashboardProblemItem, updated: Product): DashboardProblemItem | null {
+  const stock = updated.stock ?? prev.stock;
+  const cost = updated.cost;
+  const sell = updated.sell;
+  const unit = updated.unit || prev.unit;
+  const base: DashboardProblemItem = {
+    ...prev,
+    name: updated.name,
+    category_id: updated.category_id,
+    category_name: updated.category_name,
+    plu: updated.plu,
+    stock,
+    cost,
+    sell,
+  };
+  if (stock < 0) {
+    return { ...base, problem_type: 'negative_stock', problem_reason: `Manfiy qoldiq: ${stock} ${unit}` };
+  }
+  if (prev.items_sold > 0 && stock <= 0) {
+    return { ...base, problem_type: 'out_of_stock_demand', problem_reason: `Tugagan (${prev.items_sold} ${unit} sotilgan)` };
+  }
+  if (cost > 0 && sell > 0 && sell <= cost) {
+    return { ...base, problem_type: 'selling_below_cost', problem_reason: `Kelish ${cost} >= Sotish ${sell}` };
+  }
+  if ((stock > 0 || prev.items_sold > 0) && (cost <= 0 || sell <= 0)) {
+    const why = cost <= 0 && sell <= 0 ? 'Kelish va sotish narxi 0' : cost <= 0 ? 'Kelish narxi 0' : 'Sotish narxi 0';
+    return { ...base, problem_type: 'missing_price', problem_reason: why };
+  }
+  if (stock > 0 && prev.items_sold === 0 && prev.days_in_warehouse >= 14) {
+    return { ...base, problem_type: 'dead_stock', problem_reason: `${prev.days_in_warehouse} kundan beri sotilmagan` };
+  }
+  return null;
+}
+
+export default function DashboardTab({ meta, onRefreshMeta }: Props) {
   const [period, setPeriod] = useState<Period>('today');
   const [subTab, setSubTab] = useState<SubTab>('overview');
   const [prodRank, setProdRank] = useState<ProdRank>('sales');
   const [probFilter, setProbFilter] = useState<ProblemFilter>('all');
   const [data, setData] = useState<DashboardData | null>(() => clientCache.get('today')?.data || null);
   const [loading, setLoading] = useState(false);
+  const [editing, setEditing] = useState<Product | null>(null);
+
+  function openProblemEdit(p: DashboardProblemItem) {
+    const local = getCatalogProductLocal(p.id);
+    setEditing({
+      id: p.id,
+      name: local?.name || p.name,
+      sku: local?.sku || '',
+      barcode: local?.barcode || '',
+      barcodes: local?.barcodes || [],
+      plu: local?.plu || p.plu || '',
+      stock: local?.stock ?? p.stock,
+      unit: local?.unit || p.unit,
+      breakdown: local?.breakdown || '',
+      cost: p.cost > 0 ? p.cost : (local?.cost || 0),
+      sell: p.sell > 0 ? p.sell : (local?.sell || 0),
+      category_id: local?.category_id || p.category_id || '',
+      category_name: local?.category_name || p.category_name || 'Kategoriyasiz',
+      supplier_ids: local?.supplier_ids || [],
+      supplier_names: local?.supplier_names || [],
+    });
+  }
+
+  function handleProblemSaved(updated: Product) {
+    setData((prevData) => {
+      if (!prevData) return prevData;
+      const prevProb = prevData.problems.find((x) => x.id === updated.id);
+      const nextSummary = { ...prevData.problem_summary };
+      let nextProblems = prevData.problems;
+      if (prevProb) {
+        nextSummary[prevProb.problem_type] = Math.max(0, nextSummary[prevProb.problem_type] - 1);
+        const reclassified = reclassifyProblem(prevProb, updated);
+        if (reclassified) {
+          nextSummary[reclassified.problem_type] += 1;
+          nextProblems = prevData.problems.map((x) => (x.id === updated.id ? reclassified : x));
+        } else {
+          nextProblems = prevData.problems.filter((x) => x.id !== updated.id);
+        }
+      }
+      const patchMetric = <T extends { id: string; name: string; cost: number; sell: number; category_id: string; category_name: string }>(arr: T[]) =>
+        arr.map((x) =>
+          x.id === updated.id
+            ? {
+                ...x,
+                name: updated.name,
+                cost: updated.cost,
+                sell: updated.sell,
+                category_id: updated.category_id,
+                category_name: updated.category_name,
+              }
+            : x
+        );
+      const nextData: DashboardData = {
+        ...prevData,
+        top_by_sales: patchMetric(prevData.top_by_sales),
+        top_by_qty: patchMetric(prevData.top_by_qty),
+        top_by_profit: patchMetric(prevData.top_by_profit),
+        high_demand_low_stock: patchMetric(prevData.high_demand_low_stock),
+        problem_summary: nextSummary,
+        problems: nextProblems,
+      };
+      clientCache.clear();
+      clientCache.set(period, { ts: Date.now(), data: nextData });
+      return nextData;
+    });
+    onRefreshMeta?.();
+  }
 
   async function load(p: Period, force = false) {
     const cached = clientCache.get(p);
@@ -431,8 +540,19 @@ export default function DashboardTab() {
                         key={`${p.id}-${p.problem_type}`}
                         className="rounded-lg border border-zinc-200 dark:border-zinc-800 bg-zinc-50 dark:bg-zinc-950/60 p-3 text-xs flex flex-col gap-1.5"
                       >
-                        <div className="font-semibold text-zinc-900 dark:text-zinc-100 leading-snug break-words">
-                          {p.name}
+                        <div className="flex items-start justify-between gap-2">
+                          <div className="font-semibold text-zinc-900 dark:text-zinc-100 leading-snug break-words min-w-0">
+                            {p.name}
+                          </div>
+                          <Button
+                            variant="ghost"
+                            size="sm"
+                            onClick={() => openProblemEdit(p)}
+                            className="h-7 w-7 p-0 shrink-0"
+                            title="Narx va ma'lumotlarni tahrirlash"
+                          >
+                            <Pencil className="h-3.5 w-3.5" />
+                          </Button>
                         </div>
                         <div className="flex flex-wrap items-center justify-between gap-1.5">
                           <span className="text-[11px] text-zinc-500 dark:text-zinc-400">
@@ -454,6 +574,13 @@ export default function DashboardTab() {
           )}
         </>
       )}
+
+      <EditProductModal
+        product={editing}
+        meta={meta}
+        onClose={() => setEditing(null)}
+        onSaved={handleProblemSaved}
+      />
     </div>
   );
 }

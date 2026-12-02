@@ -1,0 +1,214 @@
+import { useEffect, useState } from 'react';
+import { Camera, X } from 'lucide-react';
+import { apiFetch, fmt } from '../api';
+import type { MetaData, Product } from '../api';
+import { patchCatalogProduct, syncCatalog } from '../catalog';
+import { toast } from '../toast';
+import { Button } from './ui/button';
+import { Input } from './ui/input';
+import { SearchSelect } from './ui/search-select';
+import BarcodeScannerModal from './BarcodeScannerModal';
+
+interface Props {
+  product: Product | null;
+  meta: MetaData;
+  onClose: () => void;
+  onSaved: (updated: Product, catalogVersion?: string) => void;
+}
+
+export default function EditProductModal({ product, meta, onClose, onSaved }: Props) {
+  const [edName, setEdName] = useState('');
+  const [edPlu, setEdPlu] = useState('');
+  const [edBarcode, setEdBarcode] = useState('');
+  const [edCat, setEdCat] = useState('');
+  const [edCost, setEdCost] = useState('');
+  const [edSell, setEdSell] = useState('');
+  const [saving, setSaving] = useState(false);
+  const [scanning, setScanning] = useState(false);
+  const [liveProduct, setLiveProduct] = useState<Product | null>(product);
+
+  useEffect(() => {
+    if (!product) {
+      setLiveProduct(null);
+      return;
+    }
+    setLiveProduct(product);
+    setEdName(product.name);
+    setEdPlu(product.plu || '');
+    setEdBarcode(product.barcode || '');
+    setEdCat(product.category_id || '');
+    setEdCost(product.cost > 0 ? String(product.cost) : '');
+    setEdSell(product.sell > 0 ? String(product.sell) : '');
+
+    if (product.cost === 0 || !product.supplier_names?.length) {
+      const pid = product.id;
+      apiFetch<{ item: Product | null }>(`/api/products/by-id?id=${encodeURIComponent(pid)}`)
+        .then((res) => {
+          const fresh = res.item;
+          if (!fresh) return;
+          patchCatalogProduct(fresh);
+          setLiveProduct((cur) => (cur && cur.id === pid ? fresh : cur));
+          setEdCost((cur) => (!cur && fresh.cost > 0 ? String(fresh.cost) : cur));
+          setEdSell((cur) => (!cur && fresh.sell > 0 ? String(fresh.sell) : cur));
+        })
+        .catch(() => {});
+    }
+  }, [product]);
+
+  if (!product || !liveProduct) return null;
+
+  async function saveEdit() {
+    if (!liveProduct) return;
+    setSaving(true);
+    const origCostStr = liveProduct.cost > 0 ? String(liveProduct.cost) : '';
+    const origSellStr = liveProduct.sell > 0 ? String(liveProduct.sell) : '';
+    const costChanged = edCost.trim() !== origCostStr;
+    const sellChanged = edSell.trim() !== origSellStr;
+    try {
+      const res = await apiFetch<{
+        ok: boolean;
+        plu_saved: boolean;
+        cost?: number;
+        sell?: number;
+        updated_products?: Product[];
+        catalog_version?: string;
+      }>('/api/products/update', {
+        method: 'POST',
+        body: JSON.stringify({
+          product_id: liveProduct.id,
+          new_name: edName.trim(),
+          new_plu: edPlu.trim() !== (liveProduct.plu || '') ? edPlu.trim() : null,
+          new_barcode: edBarcode.trim(),
+          new_category_id: edCat || null,
+          new_cost: costChanged ? (edCost.trim() === '' ? 0 : (parseFloat(edCost) || 0)) : null,
+          new_sell: sellChanged ? (edSell.trim() === '' ? 0 : (parseFloat(edSell) || 0)) : null,
+        }),
+      });
+      const updatedProd: Product = res.updated_products?.[0] || {
+        ...liveProduct,
+        name: edName.trim(),
+        plu: res.plu_saved ? edPlu.trim() : liveProduct.plu,
+        barcode: edBarcode.trim(),
+        barcodes: edBarcode.trim() ? [edBarcode.trim()] : [],
+        category_id: edCat,
+        category_name: meta.categories.find((c) => c.id === edCat)?.name || liveProduct.category_name,
+        cost: costChanged ? (res.cost ?? (parseFloat(edCost) || 0)) : liveProduct.cost,
+        sell: sellChanged ? (res.sell ?? (parseFloat(edSell) || 0)) : liveProduct.sell,
+      };
+      patchCatalogProduct(updatedProd, res.catalog_version);
+      if (!res.plu_saved) {
+        toast.info("Saqlandi (PLU dan tashqari)", "Bito API mavjud mahsulot PLU sini yangilashga ruxsat bermadi.");
+      } else {
+        toast.success('Saqlandi', updatedProd.name);
+      }
+      onSaved(updatedProd, res.catalog_version);
+      onClose();
+      syncCatalog(false);
+    } catch (e: any) {
+      toast.error('Saqlashda xato', e.message);
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  return (
+    <>
+      <div
+        className="fixed inset-0 z-50 bg-black/50 dark:bg-black/70 backdrop-blur-xs flex items-end sm:items-center justify-center sm:p-4"
+        onClick={onClose}
+      >
+        <div
+          role="dialog"
+          className="w-full max-w-md bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 rounded-t-2xl sm:rounded-2xl p-4 flex flex-col gap-3 max-h-[90dvh] overflow-y-auto"
+          onClick={(e) => e.stopPropagation()}
+        >
+          <div className="flex items-center justify-between">
+            <span className="text-sm font-semibold">Mahsulotni tahrirlash</span>
+            <Button variant="ghost" size="sm" onClick={onClose}>
+              <X className="h-4 w-4" />
+            </Button>
+          </div>
+          <div>
+            <label className="text-xs font-medium text-zinc-500 dark:text-zinc-400 mb-1 block">Nomi</label>
+            <Input
+              value={edName}
+              onChange={(e) => {
+                const v = e.target.value;
+                setEdName(v ? v[0].toUpperCase() + v.slice(1) : '');
+              }}
+            />
+          </div>
+          <div>
+            <label className="text-xs font-medium text-zinc-500 dark:text-zinc-400 mb-1 block">PLU kodi</label>
+            <Input value={edPlu} onChange={(e) => setEdPlu(e.target.value)} />
+          </div>
+          <div>
+            <label className="text-xs font-medium text-zinc-500 dark:text-zinc-400 mb-1 block">Shtrix-kod</label>
+            <div className="flex gap-2">
+              <Input value={edBarcode} onChange={(e) => setEdBarcode(e.target.value)} />
+              <Button type="button" variant="outline" size="icon" onClick={() => setScanning(true)}>
+                <Camera className="h-4 w-4" />
+              </Button>
+            </div>
+          </div>
+          <div>
+            <label className="text-xs font-medium text-zinc-500 dark:text-zinc-400 mb-1 block">Kategoriya</label>
+            <SearchSelect
+              value={edCat}
+              onChange={setEdCat}
+              emptyOption={{ value: '', label: 'Kategoriyasiz' }}
+              options={meta.categories.map((c) => ({ value: c.id, label: c.name }))}
+              searchPlaceholder="Kategoriya qidirish..."
+            />
+          </div>
+          <div className="grid grid-cols-2 gap-2">
+            <div>
+              <label className="text-xs font-medium text-zinc-500 dark:text-zinc-400 mb-1 block">Kelish narxi (so'm)</label>
+              <Input
+                type="number"
+                placeholder="0"
+                value={edCost}
+                onChange={(e) => setEdCost(e.target.value)}
+              />
+            </div>
+            <div>
+              <label className="text-xs font-medium text-zinc-500 dark:text-zinc-400 mb-1 block">Sotish narxi (so'm)</label>
+              <Input
+                type="number"
+                placeholder="0"
+                value={edSell}
+                onChange={(e) => setEdSell(e.target.value)}
+              />
+            </div>
+          </div>
+          {(parseFloat(edCost) || 0) > 0 && (
+            <div className="flex flex-wrap gap-1.5">
+              {[10, 15, 20, 25, 30].map((pct) => {
+                const v = Math.round(((parseFloat(edCost) || 0) * (1 + pct / 100)) / 100) * 100;
+                return (
+                  <Button key={pct} type="button" variant="outline" size="sm" onClick={() => setEdSell(String(v))}>
+                    +{pct}% ({fmt(v)})
+                  </Button>
+                );
+              })}
+            </div>
+          )}
+          <div className="flex justify-end gap-2 pt-2">
+            <Button variant="outline" onClick={onClose}>Bekor qilish</Button>
+            <Button onClick={saveEdit} disabled={saving}>{saving ? 'Saqlanmoqda...' : 'Saqlash'}</Button>
+          </div>
+        </div>
+      </div>
+
+      {scanning && (
+        <BarcodeScannerModal
+          onClose={() => setScanning(false)}
+          onDetected={(code) => {
+            setEdBarcode(code);
+            setScanning(false);
+          }}
+        />
+      )}
+    </>
+  );
+}

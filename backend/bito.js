@@ -219,6 +219,7 @@ export function getCachedProductById(productId) {
 
 export function bumpCatalogVersion() {
   catalogSeq++;
+  invalidateAnalyticsCache();
 }
 
 export async function refreshProductById(productId) {
@@ -1243,6 +1244,11 @@ const snapshotInFlight = new Map();
 const dashboardCache = new Map();
 const dashboardInFlight = new Map();
 const ANALYTICS_TTL_MS = 60_000;
+
+export function invalidateAnalyticsCache() {
+  snapshotCache.clear();
+  dashboardCache.clear();
+}
 
 export async function fetchProductSalesSnapshot(period = 'today', force = false) {
   const key = period || 'today';

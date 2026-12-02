@@ -10,9 +10,19 @@ export const BUILD_COMMIT = typeof __APP_COMMIT__ === 'string' && __APP_COMMIT__
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    id: '2026-12-02-2242',
+    version: 'v1.19',
+    commit: BUILD_COMMIT,
+    datetime: '2026-12-02 22:42',
+    items: [
+      'Tahlil -> Muammoli tovarlar ro\'yxatida har bir mahsulotga qalam (Tahrirlash) tugmasi qo\'shildi — shu yerdan turib Kelish va Sotish narxlarini darhol to\'g\'irlash mumkin',
+      'Mahsulot narxi yoki nomi tahrirlanganda tahlil keshi avtomatik yangilanadigan qilindi',
+    ],
+  },
+  {
     id: '2026-12-02-2226',
     version: 'v1.18',
-    commit: BUILD_COMMIT,
+    commit: '130748a',
     datetime: '2026-12-02 22:26',
     items: [
       'Bildirishnoma sarlavhasidan ortiqcha versiya yozuvi olib tashlandi — versiya va commit kodi Kirish (Login) oynasiga chiqarildi',
