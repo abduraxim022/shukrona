@@ -3,7 +3,7 @@ import { BarChart3, Bell, BookOpen, Bot, Check, CheckCheck, FileText, Lock, LogO
 import { apiFetch, setToken } from './api';
 import type { MetaData } from './api';
 import { clearCatalog, initCatalog, syncCatalog } from './catalog';
-import { CHANGELOG } from './changelog';
+import { BUILD_COMMIT, CHANGELOG } from './changelog';
 import { Toaster, toast } from './toast';
 import { Button } from './components/ui/button';
 import { Card, CardContent } from './components/ui/card';
@@ -427,6 +427,9 @@ export default function App() {
               <div className="flex items-center gap-2 text-sm font-semibold">
                 <Bell className="h-4 w-4 text-zinc-700 dark:text-zinc-300" />
                 <span>Yangilanishlar</span>
+                <span className="text-[11px] font-normal text-zinc-500 dark:text-zinc-400">
+                  ({CHANGELOG[0]?.version} • {BUILD_COMMIT})
+                </span>
               </div>
               <div className="flex items-center gap-1">
                 {unreadCount > 0 && (

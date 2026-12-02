@@ -6,12 +6,42 @@ export interface ChangelogEntry {
   items: string[];
 }
 
+export const BUILD_COMMIT = typeof __APP_COMMIT__ === 'string' && __APP_COMMIT__ ? __APP_COMMIT__ : 'dev';
+
 export const CHANGELOG: ChangelogEntry[] = [
   {
-    id: '2026-12-02-2210',
+    id: '2026-12-02-2222',
+    version: 'v1.17',
+    commit: BUILD_COMMIT,
+    datetime: '2026-12-02 22:22',
+    items: [
+      'Bildirishnomalarga har bir yangilanishning haqiqiy Git commit ID si (masalan 8b402d2) va aniq versiyasi qo\'shildi — joriy versiya va commit kodi bildirishnoma sarlavhasida avtomatik chiqadi',
+    ],
+  },
+  {
+    id: '2026-12-02-2216',
+    version: 'v1.16',
+    commit: '8b402d2',
+    datetime: '2026-12-02 22:16',
+    items: [
+      'Telefonda Muammoli tovarlar, Top tovarlar va AI Chat karta qatorlarining ustma-ust chiqib siqilishi tuzatildi',
+      'Har bir muammo turi (Tugagan, Zarar/foydasiz, Narxi 0, Sotilmayotgan) alohida 30 tagacha tovarni to\'liq ko\'rsatadigan qilindi',
+    ],
+  },
+  {
+    id: '2026-12-02-2213',
+    version: 'v1.15',
+    commit: '4bb25fd',
+    datetime: '2026-12-02 22:13',
+    items: [
+      'AI Chat da hisobot va tahlil javoblari endi takroriy raqamlangan matn siz, faqat toza sarlavha va chiroyli karta ko\'rinishida chiqadi',
+    ],
+  },
+  {
+    id: '2026-12-02-2200',
     version: 'v1.14',
-    commit: 'latest',
-    datetime: '2026-12-02 22:10',
+    commit: 'f44a6ff',
+    datetime: '2026-12-02 22:00',
     items: [
       'Yangi "Tahlil" (Analytics Dashboard) bo\'limi qo\'shildi: jami savdo, sof foyda, xodimlar, kategoriyalar, eng ko\'p sotilgan, eng foydali, talabgir (zaxirasi oz) va muammoli tovarlar (manfiy qoldiq, narx 0, zarar narx, sotilmayotganlar)',
       'AI Chat endi Bito.uz dan xodimlar, muayyan kategoriya (masalan "mevadan qancha savdo boldi"), muayyan mahsulot ("nechta pepsi sotildi"), foyda va muammoli tovarlar haqida jonli javob beradi',
@@ -23,8 +53,8 @@ export const CHANGELOG: ChangelogEntry[] = [
   {
     id: '2026-12-02-2150',
     version: 'v1.13',
-    commit: 'latest',
-    datetime: '2026-12-02 21:50',
+    commit: 'baafff6',
+    datetime: '2026-12-02 21:48',
     items: [
       'Bito.uz ga bittada yuklash barqarorlashtirildi: takroriy mahsulotlar birlashtiriladi, SKU to\'qnashuvlari avtomatik hal qilinadi va partiya xatosida qolgan tovarlar ham yuklanadi',
       'Kesh yangilanishi to\'liq tuzatildi: yangi qo\'shilgan yoki yangilangan mahsulotlar darhol Bito dan qayta o\'qilib Ombor va Qo\'shish qidiruvlarida darhol ko\'rinadi',
@@ -33,8 +63,8 @@ export const CHANGELOG: ChangelogEntry[] = [
   {
     id: '2026-12-02-1440',
     version: 'v1.12',
-    commit: 'latest',
-    datetime: '2026-12-02 14:40',
+    commit: '35b4eaf',
+    datetime: '2026-12-02 14:37',
     items: [
       'Mahsulot qo\'shishda chiqayotgan 400 xatolar (SKU to\'qnashuvi, takroriy shtrix-kod/PLU, bo\'sh birlik) bartaraf etildi va aniq xabar chiqaradigan qilindi',
       'Nakladnoydan qo\'shishda AI endi avtomatik PLU qo\'ymaydi — faqat o\'zingiz PLU kiritsangiz biriktiriladi, aks holda bo\'sh ketadi',
@@ -46,8 +76,8 @@ export const CHANGELOG: ChangelogEntry[] = [
   {
     id: '2026-12-02-0835',
     version: 'v1.11',
-    commit: 'latest',
-    datetime: '2026-12-02 08:35',
+    commit: '7c9b918',
+    datetime: '2026-12-02 08:29',
     items: [
       'Katta CRM tizimlardagi kabi qurilma xotirasida (IndexedDB) mahalliy katalog keshi yoqildi — ilova ochilganda barcha tovarlar yuklanib olinadi',
       'Ombor, Qo\'shish va Nakladnoy bo\'limlarida oddiy matn hamda shtrix-kod skaneri orqali qidiruv kutishsiz, darhol chiqadigan bo\'ldi',
@@ -56,8 +86,8 @@ export const CHANGELOG: ChangelogEntry[] = [
   {
     id: '2026-12-02-0825',
     version: 'v1.10',
-    commit: 'latest',
-    datetime: '2026-12-02 08:25',
+    commit: '8ec813e',
+    datetime: '2026-12-02 08:19',
     items: [
       'Yuqori panelga "Foydalanish qo\'llanmasi" (kitobcha ikonkasi) qo\'shildi — barcha bo\'limlar, qidiruv va AI Chat namuna buyruqlarini nusxalash imkoniyati bilan',
     ],
@@ -65,8 +95,8 @@ export const CHANGELOG: ChangelogEntry[] = [
   {
     id: '2026-12-02-0820',
     version: 'v1.9',
-    commit: 'latest',
-    datetime: '2026-12-02 08:20',
+    commit: 'b011c66',
+    datetime: '2026-12-02 08:17',
     items: [
       'Qidiruv va shtrix-kod skaner qidiruvi tezlashtirildi (xotiradagi indeks, global narxlar keshi va chiroq tugmasi)',
       'Nakladnoyda har bir mahsulot kartasiga "Ombordan qidirish" va kamera skaneri orqali aniq tovarni topish qo\'shildi',
@@ -78,8 +108,8 @@ export const CHANGELOG: ChangelogEntry[] = [
   {
     id: '2026-12-01-0320',
     version: 'v1.8',
-    commit: 'latest',
-    datetime: '2026-12-01 03:20',
+    commit: '2e79a5e',
+    datetime: '2026-12-01 03:19',
     items: [
       'Tepaga scroll qilganda tasodifiy sahifa yangilanib ketishi tuzatildi: pull-to-refresh faqat sahifa tepasida to\'xtab turganda va yetarlicha tortilganda ("Qo\'yib yuboring — yangilanadi") ishlaydi',
     ],
@@ -87,7 +117,7 @@ export const CHANGELOG: ChangelogEntry[] = [
   {
     id: '2026-12-01-0310',
     version: 'v1.7',
-    commit: 'latest',
+    commit: '16025ed',
     datetime: '2026-12-01 03:10',
     items: [
       'Tungi rejim (Dark Mode) qo\'shildi — yuqori paneldagi quyosh/oy tugmasi orqali almashtiriladi va xotirada saqlanadi',
@@ -96,7 +126,7 @@ export const CHANGELOG: ChangelogEntry[] = [
   {
     id: '2026-12-01-0300',
     version: 'v1.6',
-    commit: 'latest',
+    commit: 'bc80231',
     datetime: '2026-12-01 03:00',
     items: [
       'Qo\'shish sahifasida mahsulotlar ro\'yxatga saqlanib, oxirida "Bitoga yuklash" tugmasi bilan bittada yuklanadigan bo\'ldi',
