@@ -723,11 +723,6 @@ function fmtMoney(n) {
   return Math.round(Number(n || 0)).toLocaleString('uz-UZ');
 }
 
-function fmtMetricList(title, rows, lineFn) {
-  if (!rows.length) return `${title}: Ma'lumot topilmadi.`;
-  return `${title}:\n` + rows.map((r, i) => `${i + 1}. ${lineFn(r)}`).join('\n');
-}
-
 async function handleSingleChatAction(intent, { text, reqBody, whNames, catMap, supMap, reservedPlus }) {
   const action = intent?.action || 'reply';
   if (action === 'reply') return { reply: intent.text || 'Tushundim.' };
@@ -743,16 +738,11 @@ async function handleSingleChatAction(intent, { text, reqBody, whNames, catMap, 
     const dash = await bito.getAnalyticsDashboard(period);
     const lines = dash.employees.map((e) => ({
       name: e.name,
-      sub: `${e.receipts} chek | O'rtacha: ${fmtMoney(e.average_sale)} so'm | Foyda: ${fmtMoney(e.profit)} so'm`,
+      sub: `${e.receipts} chek | O'rtacha: ${fmtMoney(e.average_sale)} so'm | Foyda: ${fmtMoney(e.profit)} so'm${e.refunds ? ` | Qaytarish: ${e.refunds} ta` : ''}`,
       value: `${fmtMoney(e.gross_sales)} so'm`,
     }));
-    const textReply = fmtMetricList(
-      `Xodimlar (${dash.label})`,
-      dash.employees,
-      (e) => `${e.name} — ${fmtMoney(e.gross_sales)} so'm (${e.receipts} chek, foyda: ${fmtMoney(e.profit)} so'm${e.refunds ? `, qaytarish: ${e.refunds} ta / ${fmtMoney(e.refund)} so'm` : ''})`
-    );
     return {
-      reply: textReply,
+      reply: lines.length ? `Xodimlar (${dash.label}):` : `Xodimlar (${dash.label}): Ma'lumot topilmadi.`,
       analytics_rows: lines,
     };
   }
@@ -763,8 +753,7 @@ async function handleSingleChatAction(intent, { text, reqBody, whNames, catMap, 
     if (!resCat.matched.length) {
       const topCats = resCat.all_categories.slice(0, 8);
       return {
-        reply: `"${q}" kategoriyasi bo'yicha savdo topilmadi.\n\nAsosiy kategoriyalar (${resCat.label}):\n` +
-          topCats.map((c, i) => `${i + 1}. ${c.name} — ${fmtMoney(c.gross_sales)} so'm (${c.items_sold} dona/kg, foyda: ${fmtMoney(c.profit)} so'm)`).join('\n'),
+        reply: `"${q}" kategoriyasi bo'yicha savdo topilmadi. Asosiy kategoriyalar (${resCat.label}):`,
         analytics_rows: topCats.map((c) => ({
           name: c.name,
           sub: `${c.items_sold} birlik | Foyda: ${fmtMoney(c.profit)} so'm (${c.margin}%)`,
@@ -775,11 +764,8 @@ async function handleSingleChatAction(intent, { text, reqBody, whNames, catMap, 
     const header = resCat.matched
       .map((c) => `${c.name}: ${fmtMoney(c.gross_sales)} so'm (${c.items_sold} birlik, sof foyda: ${fmtMoney(c.profit)} so'm, marja: ${c.margin}%)`)
       .join('\n');
-    const topStr = resCat.top_products.length
-      ? `\n\nIchidagi top tovarlar:\n` + resCat.top_products.slice(0, 6).map((p, i) => `${i + 1}. ${p.name} — ${p.items_sold} ${p.unit} (${fmtMoney(p.gross_sales)} so'm)`).join('\n')
-      : '';
     return {
-      reply: `${resCat.label} bo'yicha kategoriya:\n${header}${topStr}`,
+      reply: `${resCat.label} bo'yicha kategoriya:\n${header}`,
       analytics_rows: resCat.top_products.slice(0, 8).map((p) => ({
         name: p.name,
         sub: `${p.items_sold} ${p.unit} sotilgan | Qoldiq: ${p.stock} ${p.unit}`,
@@ -799,12 +785,8 @@ async function handleSingleChatAction(intent, { text, reqBody, whNames, catMap, 
     const summaryLine = soldOnes.length
       ? `Jami sotilgan: ${resProd.total_qty_sold} birlik | Tushum: ${fmtMoney(resProd.total_gross_sales)} so'm${resProd.total_est_profit > 0 ? ` | Taxminiy foyda: ${fmtMoney(resProd.total_est_profit)} so'm` : ''}`
       : `${resProd.label} davrida bu mahsulotdan sotuv bo'lmagan.`;
-    const rowsText = resProd.items
-      .slice(0, 8)
-      .map((p, i) => `${i + 1}. ${p.name} — ${p.items_sold} ${p.unit} (${fmtMoney(p.gross_sales)} so'm) | Qoldiq: ${p.stock} ${p.unit}`)
-      .join('\n');
     return {
-      reply: `"${q}" (${resProd.label}):\n${summaryLine}\n\n${rowsText}`,
+      reply: `"${q}" (${resProd.label}):\n${summaryLine}`,
       analytics_rows: resProd.items.slice(0, 8).map((p) => ({
         name: p.name,
         sub: `Qoldiq: ${p.stock} ${p.unit}${p.profit_known ? ` | Taxminiy foyda: ${fmtMoney(p.est_profit)} so'm` : ''}`,
@@ -819,9 +801,7 @@ async function handleSingleChatAction(intent, { text, reqBody, whNames, catMap, 
     const list = isDemand && dash.high_demand_low_stock.length ? dash.high_demand_low_stock : dash.top_by_sales;
     const title = isDemand ? `Talabi yuqori va zaxirasi kamaygan tovarlar (${dash.label})` : `Eng ko'p sotilgan tovarlar (${dash.label})`;
     return {
-      reply: fmtMetricList(title, list.slice(0, 10), (p) =>
-        `${p.name} — ${p.items_sold} ${p.unit} (${fmtMoney(p.gross_sales)} so'm) | Qoldiq: ${p.stock} ${p.unit}${p.days_cover !== null ? ` (~${p.days_cover} kun)` : ''}`
-      ),
+      reply: list.length ? `${title}:` : `${title}: Ma'lumot topilmadi.`,
       analytics_rows: list.slice(0, 10).map((p) => ({
         name: p.name,
         sub: `Sotilgan: ${p.items_sold} ${p.unit} | Qoldiq: ${p.stock} ${p.unit}${p.days_cover !== null ? ` (~${p.days_cover} kun)` : ''}`,
@@ -833,10 +813,9 @@ async function handleSingleChatAction(intent, { text, reqBody, whNames, catMap, 
   if (action === 'profitable_products') {
     const dash = await bito.getAnalyticsDashboard(period);
     const list = dash.top_by_profit.slice(0, 10);
+    const title = `Eng ko'p foyda keltirgan tovarlar (${dash.label})`;
     return {
-      reply: fmtMetricList(`Eng ko'p foyda keltirgan tovarlar (${dash.label})`, list, (p) =>
-        `${p.name} — +${fmtMoney(p.est_profit)} so'm foyda (${p.items_sold} ${p.unit}, savdo: ${fmtMoney(p.gross_sales)} so'm)`
-      ),
+      reply: list.length ? `${title}:` : `${title}: Ma'lumot topilmadi.`,
       analytics_rows: list.map((p) => ({
         name: p.name,
         sub: `${p.items_sold} ${p.unit} | Savdo: ${fmtMoney(p.gross_sales)} so'm`,
@@ -851,7 +830,7 @@ async function handleSingleChatAction(intent, { text, reqBody, whNames, catMap, 
     const list = dash.problems.slice(0, 12);
     const header = `Muammoli tovarlar (${dash.label}):\nManfiy qoldiq: ${s.negative_stock} | Qoldiq 0 (talab bor): ${s.out_of_stock_demand} | Zarar narx: ${s.selling_below_cost} | Narxi 0: ${s.missing_price} | Sotilmayotgan (14+ kun): ${s.dead_stock}`;
     return {
-      reply: `${header}\n\nAsosiylari:\n` + list.map((p, i) => `${i + 1}. ${p.name} — ${p.problem_reason}`).join('\n'),
+      reply: header,
       analytics_rows: list.map((p) => ({
         name: p.name,
         sub: `Qoldiq: ${p.stock} ${p.unit} | Kelish: ${fmtMoney(p.cost)} | Sotish: ${fmtMoney(p.sell)}`,
