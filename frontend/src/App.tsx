@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { Bell, Bot, Check, CheckCheck, FileText, Lock, LogOut, Moon, Package, PlusCircle, RefreshCw, Store, Sun, X } from 'lucide-react';
+import { Bell, BookOpen, Bot, Check, CheckCheck, FileText, Lock, LogOut, Moon, Package, PlusCircle, RefreshCw, Store, Sun, X } from 'lucide-react';
 import { apiFetch, setToken } from './api';
 import type { MetaData } from './api';
 import { CHANGELOG } from './changelog';
@@ -10,6 +10,7 @@ import WarehouseTab from './components/WarehouseTab';
 import InvoiceTab from './components/InvoiceTab';
 import AddProductTab from './components/AddProductTab';
 import ChatbotTab from './components/ChatbotTab';
+import GuideModal from './components/GuideModal';
 
 type Tab = 'warehouse' | 'invoice' | 'add' | 'chat';
 
@@ -22,6 +23,7 @@ export default function App() {
   const [pullDist, setPullDist] = useState(0);
   const [refreshing, setRefreshing] = useState(false);
   const [showUpdates, setShowUpdates] = useState(false);
+  const [showGuide, setShowGuide] = useState(false);
   const [dark, setDark] = useState<boolean>(() => {
     try {
       return localStorage.getItem('shukrona_theme') === 'dark';
@@ -174,7 +176,7 @@ export default function App() {
   }
 
   function canPullFromTarget(target: EventTarget | null) {
-    if (showUpdates || refreshing || tab === 'chat') return false;
+    if (showUpdates || showGuide || refreshing || tab === 'chat') return false;
     const main = mainRef.current;
     if (!main) return false;
     // Strictly require resting at top (reject scrolled state or negative iOS bounce)
@@ -296,10 +298,11 @@ export default function App() {
               </div>
             </div>
           </div>
-          <div className="flex items-center gap-1">
+          <div className="flex items-center gap-0.5 sm:gap-1 shrink-0">
             <Button
               variant="ghost"
               size="sm"
+              className="h-8 w-8 p-0"
               onClick={() => setDark((d) => !d)}
               title={dark ? "Yorug' rejim" : "Tungi rejim"}
             >
@@ -308,7 +311,16 @@ export default function App() {
             <Button
               variant="ghost"
               size="sm"
-              className="relative"
+              className="h-8 w-8 p-0"
+              onClick={() => setShowGuide(true)}
+              title="Foydalanish qo'llanmasi"
+            >
+              <BookOpen className="h-4 w-4" />
+            </Button>
+            <Button
+              variant="ghost"
+              size="sm"
+              className="relative h-8 w-8 p-0"
               onClick={() => setShowUpdates(true)}
               title="Yangilanishlar"
             >
@@ -320,6 +332,7 @@ export default function App() {
             <Button
               variant="ghost"
               size="sm"
+              className="h-8 w-8 p-0"
               onClick={() => {
                 setRefreshing(true);
                 window.location.reload();
@@ -328,7 +341,7 @@ export default function App() {
             >
               <RefreshCw className={`h-4 w-4 ${refreshing ? 'animate-spin' : ''}`} />
             </Button>
-            <Button variant="ghost" size="sm" onClick={handleLogout} title="Chiqish">
+            <Button variant="ghost" size="sm" className="h-8 w-8 p-0" onClick={handleLogout} title="Chiqish">
               <LogOut className="h-4 w-4" />
             </Button>
           </div>
@@ -492,6 +505,7 @@ export default function App() {
           </div>
         </div>
       )}
+      {showGuide && <GuideModal onClose={() => setShowGuide(false)} />}
     </div>
   );
 }

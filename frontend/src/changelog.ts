@@ -8,6 +8,15 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    id: '2026-12-02-0825',
+    version: 'v1.10',
+    commit: 'latest',
+    datetime: '2026-12-02 08:25',
+    items: [
+      'Yuqori panelga "Foydalanish qo\'llanmasi" (kitobcha ikonkasi) qo\'shildi — barcha bo\'limlar, qidiruv va AI Chat namuna buyruqlarini nusxalash imkoniyati bilan',
+    ],
+  },
+  {
     id: '2026-12-02-0820',
     version: 'v1.9',
     commit: 'latest',
