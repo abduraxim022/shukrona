@@ -1,7 +1,29 @@
-import { useRef, useState } from 'react';
-import { AlertTriangle, Bot, Check, CheckCheck, Loader2, Send, SkipForward, X } from 'lucide-react';
+import { useEffect, useRef, useState } from 'react';
+import {
+  AlertTriangle,
+  BarChart3,
+  Bot,
+  Check,
+  CheckCheck,
+  History,
+  Loader2,
+  MessageSquarePlus,
+  Send,
+  SkipForward,
+  Trash2,
+  X,
+} from 'lucide-react';
 import { apiFetch, fmt } from '../api';
-import type { ChatAddDraft, ChatConfirm, ChatMessage, MetaData, Product, SalesReport } from '../api';
+import type {
+  AnalyticsRow,
+  ChatAddDraft,
+  ChatConfirm,
+  ChatMessage,
+  DashboardData,
+  MetaData,
+  Product,
+  SalesReport,
+} from '../api';
 import { mergeCatalogProducts, removeCatalogProduct, syncCatalog } from '../catalog';
 import { toast } from '../toast';
 import { Badge } from './ui/badge';
@@ -11,29 +33,147 @@ import { SearchSelect } from './ui/search-select';
 
 interface Props {
   meta: MetaData;
+  onOpenDashboard?: () => void;
 }
 
-export default function ChatbotTab({ meta }: Props) {
-  const [messages, setMessages] = useState<ChatMessage[]>([
-    {
-      role: 'bot',
-      text: "Salom. Ombordagi qoldiq, narx, PLU, birdaniga bir nechta mahsulot qo'shish yoki narx/nom o'zgartirish — xohlagan buyrug'ingizni yozing. Har bir mahsulot uchun alohida tasdiq so'rayman.",
-    },
-  ]);
+interface ChatSession {
+  id: string;
+  title: string;
+  updatedAt: number;
+  messages: ChatMessage[];
+  lastProd: Product | null;
+}
+
+const ARCHIVE_KEY = 'shukrona_chat_archive_v1';
+const ACTIVE_CHAT_KEY = 'shukrona_chat_active_id_v1';
+
+const WELCOME_MSG: ChatMessage = {
+  role: 'bot',
+  text: "Salom. Ombor qoldig'i, narx/PLU tahrirlash, birdaniga mahsulot qo'shish hamda Bito savdo hisobotlari (xodimlar, kategoriyalar, eng foydali va muammoli tovarlar) bo'yicha istalgan savol yoki buyruq yozing.",
+};
+
+const QUICK_PROMPTS = [
+  'Bugungi savdo hisoboti',
+  'Xodimlar haqida hisobot',
+  'Eng kop sotilgan tovarlar',
+  'Eng kop foyda keltiradigan tovarlar',
+  'Muammoli tovarlarni korsat',
+];
+
+function makeSessionId(): string {
+  return `chat_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+}
+
+function loadSessions(): ChatSession[] {
+  try {
+    const raw = JSON.parse(localStorage.getItem(ARCHIVE_KEY) || '[]');
+    return Array.isArray(raw) ? raw : [];
+  } catch {
+    return [];
+  }
+}
+
+function saveSessions(list: ChatSession[]): void {
+  try {
+    localStorage.setItem(ARCHIVE_KEY, JSON.stringify(list.slice(0, 40)));
+  } catch {
+    // Ignore storage quota exceeded by trimming oldest sessions
+    try {
+      localStorage.setItem(ARCHIVE_KEY, JSON.stringify(list.slice(0, 15)));
+    } catch {
+      // Ignore
+    }
+  }
+}
+
+function formatArchiveTime(ts: number): string {
+  const d = new Date(ts);
+  const pad = (n: number) => String(n).padStart(2, '0');
+  return `${pad(d.getDate())}.${pad(d.getMonth() + 1)} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
+}
+
+export default function ChatbotTab({ meta, onOpenDashboard }: Props) {
+  const [sessions, setSessions] = useState<ChatSession[]>(loadSessions);
+  const [activeId, setActiveId] = useState<string>(() => {
+    const storedId = localStorage.getItem(ACTIVE_CHAT_KEY) || '';
+    const existing = loadSessions().find((s) => s.id === storedId);
+    return existing ? existing.id : makeSessionId();
+  });
+  const [messages, setMessages] = useState<ChatMessage[]>(() => {
+    const storedId = localStorage.getItem(ACTIVE_CHAT_KEY) || '';
+    const existing = loadSessions().find((s) => s.id === storedId);
+    return existing?.messages?.length ? existing.messages : [WELCOME_MSG];
+  });
+  const [lastProd, setLastProd] = useState<Product | null>(() => {
+    const storedId = localStorage.getItem(ACTIVE_CHAT_KEY) || '';
+    const existing = loadSessions().find((s) => s.id === storedId);
+    return existing?.lastProd || null;
+  });
+
+  const [showArchive, setShowArchive] = useState(false);
   const [input, setInput] = useState('');
   const [sending, setSending] = useState(false);
   const [busyKey, setBusyKey] = useState<string | null>(null);
-  const [lastProd, setLastProd] = useState<Product | null>(null);
   const endRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    localStorage.setItem(ACTIVE_CHAT_KEY, activeId);
+  }, [activeId]);
+
+  useEffect(() => {
+    const hasUserMsg = messages.some((m) => m.role === 'user');
+    if (!hasUserMsg) return;
+    const firstUser = messages.find((m) => m.role === 'user')?.text?.trim() || 'Suhbat';
+    const title = firstUser.length > 46 ? firstUser.slice(0, 46) + '...' : firstUser;
+
+    setSessions((prev) => {
+      const rest = prev.filter((s) => s.id !== activeId);
+      const next: ChatSession[] = [
+        { id: activeId, title, updatedAt: Date.now(), messages: messages.slice(-60), lastProd },
+        ...rest,
+      ].slice(0, 40);
+      saveSessions(next);
+      return next;
+    });
+  }, [messages, lastProd, activeId]);
+
+  function startNewChat() {
+    setActiveId(makeSessionId());
+    setMessages([WELCOME_MSG]);
+    setLastProd(null);
+    setShowArchive(false);
+  }
+
+  function openSession(s: ChatSession) {
+    setActiveId(s.id);
+    setMessages(s.messages.length ? s.messages : [WELCOME_MSG]);
+    setLastProd(s.lastProd || null);
+    setShowArchive(false);
+    scrollToEnd();
+  }
+
+  function deleteSession(id: string) {
+    const next = sessions.filter((s) => s.id !== id);
+    setSessions(next);
+    saveSessions(next);
+    if (id === activeId) {
+      if (next.length > 0) {
+        openSession(next[0]);
+      } else {
+        startNewChat();
+      }
+    }
+    toast.info("Suhbat o'chirildi");
+  }
 
   function scrollToEnd() {
     setTimeout(() => endRef.current?.scrollIntoView({ behavior: 'smooth' }), 60);
   }
 
-  async function sendMsg() {
-    const txt = input.trim();
+  async function sendMsg(overrideText?: string) {
+    const txt = (overrideText ?? input).trim();
     if (!txt || sending) return;
-    setInput('');
+    if (!overrideText) setInput('');
 
     const history = messages.slice(-6).map((m) => `${m.role === 'user' ? 'User' : 'Bot'}: ${m.text}`);
     setMessages((prev) => [...prev, { role: 'user', text: txt }]);
@@ -49,6 +189,8 @@ export default function ChatbotTab({ meta }: Props) {
         add_draft?: ChatAddDraft;
         add_drafts?: ChatAddDraft[];
         report?: SalesReport;
+        analytics_rows?: AnalyticsRow[];
+        dashboard_preview?: DashboardData;
       }>('/api/chat', {
         method: 'POST',
         body: JSON.stringify({ message: txt, history, last_product: lastProd }),
@@ -65,6 +207,8 @@ export default function ChatbotTab({ meta }: Props) {
           confirms,
           add_drafts: addDrafts,
           report: res.report,
+          analytics_rows: res.analytics_rows,
+          dashboard_preview: res.dashboard_preview,
         },
       ]);
       scrollToEnd();
@@ -182,7 +326,26 @@ export default function ChatbotTab({ meta }: Props) {
   }
 
   return (
-    <div className="flex-1 min-h-0 flex flex-col gap-2.5">
+    <div className="flex-1 min-h-0 flex flex-col gap-2">
+      <div className="flex items-center justify-between gap-2 px-0.5">
+        <div className="flex items-center gap-1.5">
+          <Button variant="outline" size="sm" onClick={() => setShowArchive(true)}>
+            <History className="h-3.5 w-3.5" />
+            <span>Arxiv ({sessions.length})</span>
+          </Button>
+          <Button variant="outline" size="sm" onClick={startNewChat}>
+            <MessageSquarePlus className="h-3.5 w-3.5" />
+            <span>Yangi chat</span>
+          </Button>
+        </div>
+        {onOpenDashboard && (
+          <Button variant="ghost" size="sm" onClick={onOpenDashboard}>
+            <BarChart3 className="h-3.5 w-3.5" />
+            <span>Tahlil</span>
+          </Button>
+        )}
+      </div>
+
       <div className="flex-1 min-h-0 overflow-y-auto rounded-xl border border-zinc-200 dark:border-zinc-800 bg-zinc-50 dark:bg-zinc-900/50 p-3 flex flex-col gap-2.5">
         {messages.map((m, idx) => {
           const draftList = m.add_drafts || (m.add_draft ? [m.add_draft] : []);
@@ -257,6 +420,33 @@ export default function ChatbotTab({ meta }: Props) {
                       </div>
                     ))}
                   </div>
+                </div>
+              )}
+
+              {m.analytics_rows && m.analytics_rows.length > 0 && (
+                <div className="mt-2.5 rounded-lg border border-zinc-200 dark:border-zinc-800 bg-zinc-50 dark:bg-zinc-950/60 divide-y divide-zinc-200/70 dark:divide-zinc-800 text-xs">
+                  {m.analytics_rows.map((row, rIdx) => (
+                    <div key={rIdx} className="px-2.5 py-2 flex items-center justify-between gap-2">
+                      <div className="min-w-0">
+                        <div className="font-medium text-zinc-900 dark:text-zinc-100 truncate">
+                          {rIdx + 1}. {row.name}
+                        </div>
+                        {row.sub && (
+                          <div className="text-[11px] text-zinc-500 dark:text-zinc-400 truncate">{row.sub}</div>
+                        )}
+                      </div>
+                      <span className="font-semibold text-zinc-900 dark:text-zinc-100 shrink-0 text-right">{row.value}</span>
+                    </div>
+                  ))}
+                </div>
+              )}
+
+              {m.dashboard_preview && onOpenDashboard && (
+                <div className="mt-2.5">
+                  <Button variant="outline" size="sm" onClick={onOpenDashboard}>
+                    <BarChart3 className="h-3.5 w-3.5" />
+                    <span>To'liq Tahlil panelini ochish</span>
+                  </Button>
                 </div>
               )}
 
@@ -472,6 +662,21 @@ export default function ChatbotTab({ meta }: Props) {
           );
         })}
 
+        {messages.length <= 1 && !sending && (
+          <div className="flex flex-wrap gap-1.5 pt-1">
+            {QUICK_PROMPTS.map((qp) => (
+              <button
+                key={qp}
+                type="button"
+                onClick={() => sendMsg(qp)}
+                className="rounded-full border border-zinc-200 dark:border-zinc-700 bg-white dark:bg-zinc-900 px-2.5 py-1 text-xs text-zinc-700 dark:text-zinc-300 hover:bg-zinc-100 dark:hover:bg-zinc-800 cursor-pointer transition-colors"
+              >
+                {qp}
+              </button>
+            ))}
+          </div>
+        )}
+
         {sending && (
           <div className="self-start rounded-xl px-3.5 py-2.5 text-sm bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 text-zinc-600 dark:text-zinc-300 flex items-center gap-2">
             <Loader2 className="h-4 w-4 animate-spin text-zinc-900 dark:text-zinc-100" />
@@ -483,16 +688,83 @@ export default function ChatbotTab({ meta }: Props) {
 
       <div className="flex items-center gap-2">
         <Input
-          placeholder="Buyruq yozing..."
+          placeholder="Buyruq yoki savol yozing..."
           value={input}
           onChange={(e) => setInput(e.target.value)}
           onKeyDown={(e) => e.key === 'Enter' && sendMsg()}
           disabled={sending}
         />
-        <Button size="icon" onClick={sendMsg} disabled={sending}>
+        <Button size="icon" onClick={() => sendMsg()} disabled={sending}>
           {sending ? <Loader2 className="h-4 w-4 animate-spin" /> : <Send className="h-4 w-4" />}
         </Button>
       </div>
+
+      {showArchive && (
+        <div
+          className="fixed inset-0 z-50 bg-black/50 dark:bg-black/70 backdrop-blur-xs flex items-end sm:items-center justify-center sm:p-4"
+          onClick={() => setShowArchive(false)}
+        >
+          <div
+            role="dialog"
+            className="w-full max-w-md bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 rounded-t-2xl sm:rounded-2xl p-4 flex flex-col gap-3 max-h-[82dvh]"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between">
+              <div className="flex items-center gap-2 text-sm font-semibold">
+                <History className="h-4 w-4 text-zinc-700 dark:text-zinc-300" />
+                <span>Suhbatlar arxivi ({sessions.length})</span>
+              </div>
+              <Button variant="ghost" size="sm" onClick={() => setShowArchive(false)}>
+                <X className="h-4 w-4" />
+              </Button>
+            </div>
+
+            {sessions.length === 0 ? (
+              <div className="py-8 text-center text-xs text-zinc-500 dark:text-zinc-400">
+                Hali saqlangan suhbatlar yo'q.
+              </div>
+            ) : (
+              <div className="flex-1 min-h-0 overflow-y-auto flex flex-col gap-2">
+                {sessions.map((s) => {
+                  const isCurrent = s.id === activeId;
+                  const lastMsg = s.messages[s.messages.length - 1]?.text || '';
+                  return (
+                    <div
+                      key={s.id}
+                      className={`rounded-lg border p-2.5 flex items-center justify-between gap-2 text-xs transition-colors ${
+                        isCurrent
+                          ? 'border-zinc-900 dark:border-zinc-100 bg-zinc-50 dark:bg-zinc-950'
+                          : 'border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-950/50 hover:bg-zinc-50 dark:hover:bg-zinc-800/60'
+                      }`}
+                    >
+                      <button
+                        type="button"
+                        onClick={() => openSession(s)}
+                        className="min-w-0 flex-1 text-left cursor-pointer"
+                      >
+                        <div className="font-semibold text-zinc-900 dark:text-zinc-100 truncate">{s.title}</div>
+                        <div className="text-[11px] text-zinc-500 dark:text-zinc-400 truncate mt-0.5">{lastMsg}</div>
+                        <div className="text-[10px] text-zinc-400 dark:text-zinc-500 mt-1">
+                          {formatArchiveTime(s.updatedAt)} • {s.messages.length} ta xabar
+                        </div>
+                      </button>
+                      <Button
+                        variant="ghost"
+                        size="sm"
+                        onClick={() => deleteSession(s.id)}
+                        title="O'chirish"
+                        className="shrink-0"
+                      >
+                        <Trash2 className="h-3.5 w-3.5 text-red-500" />
+                      </Button>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+        </div>
+      )}
     </div>
   );
 }

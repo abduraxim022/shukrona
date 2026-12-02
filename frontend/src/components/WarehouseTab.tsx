@@ -332,12 +332,30 @@ export default function WarehouseTab({ meta, onRefreshMeta }: Props) {
           {mode === 'search' && (
             <div className="flex flex-col gap-2">
               <div className="flex items-center gap-2">
-                <Input
-                  placeholder="Mahsulot nomi, shtrix-kod yoki PLU..."
-                  value={query}
-                  onChange={(e) => setQuery(e.target.value)}
-                  onKeyDown={(e) => e.key === 'Enter' && runSearch(undefined, true)}
-                />
+                <div className="relative flex-1 min-w-0">
+                  <Input
+                    placeholder="Mahsulot nomi, shtrix-kod yoki PLU..."
+                    value={query}
+                    onChange={(e) => setQuery(e.target.value)}
+                    onKeyDown={(e) => e.key === 'Enter' && runSearch(undefined, true)}
+                    className={query ? 'pr-8' : ''}
+                  />
+                  {query && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setQuery('');
+                        setItems([]);
+                        setMsg('');
+                      }}
+                      title="Tozalash"
+                      aria-label="Qidiruvni tozalash"
+                      className="absolute right-2 top-1/2 -translate-y-1/2 p-1 rounded-full text-zinc-400 hover:text-zinc-700 dark:hover:text-zinc-200 cursor-pointer"
+                    >
+                      <X className="h-3.5 w-3.5" />
+                    </button>
+                  )}
+                </div>
                 <Button variant="outline" size="icon" onClick={() => setScanFor('search')} title="Shtrix-kod skaneri">
                   <Camera className="h-4 w-4" />
                 </Button>

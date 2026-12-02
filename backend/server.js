@@ -718,14 +718,155 @@ app.post('/api/invoice/submit', requireAuth, async (req, res) => {
   }
 });
 
-// ── AI Chatbot ──
+// ── AI Chatbot & Analytics ──
+function fmtMoney(n) {
+  return Math.round(Number(n || 0)).toLocaleString('uz-UZ');
+}
+
+function fmtMetricList(title, rows, lineFn) {
+  if (!rows.length) return `${title}: Ma'lumot topilmadi.`;
+  return `${title}:\n` + rows.map((r, i) => `${i + 1}. ${lineFn(r)}`).join('\n');
+}
+
 async function handleSingleChatAction(intent, { text, reqBody, whNames, catMap, supMap, reservedPlus }) {
   const action = intent?.action || 'reply';
   if (action === 'reply') return { reply: intent.text || 'Tushundim.' };
 
+  const period = ['today', 'yesterday', 'week', 'month'].includes(intent.period) ? intent.period : 'today';
+
   if (action === 'sales_report') {
-    const rep = await bito.getSalesReport(intent.period || 'today');
+    const rep = await bito.getSalesReport(period);
     return { reply: `${rep.label} hisoboti:`, report: rep };
+  }
+
+  if (action === 'employee_report') {
+    const dash = await bito.getAnalyticsDashboard(period);
+    const lines = dash.employees.map((e) => ({
+      name: e.name,
+      sub: `${e.receipts} chek | O'rtacha: ${fmtMoney(e.average_sale)} so'm | Foyda: ${fmtMoney(e.profit)} so'm`,
+      value: `${fmtMoney(e.gross_sales)} so'm`,
+    }));
+    const textReply = fmtMetricList(
+      `Xodimlar (${dash.label})`,
+      dash.employees,
+      (e) => `${e.name} — ${fmtMoney(e.gross_sales)} so'm (${e.receipts} chek, foyda: ${fmtMoney(e.profit)} so'm${e.refunds ? `, qaytarish: ${e.refunds} ta / ${fmtMoney(e.refund)} so'm` : ''})`
+    );
+    return {
+      reply: textReply,
+      analytics_rows: lines,
+    };
+  }
+
+  if (action === 'category_sales') {
+    const q = (intent.query || '').trim();
+    const resCat = await bito.queryCategorySales(q, period);
+    if (!resCat.matched.length) {
+      const topCats = resCat.all_categories.slice(0, 8);
+      return {
+        reply: `"${q}" kategoriyasi bo'yicha savdo topilmadi.\n\nAsosiy kategoriyalar (${resCat.label}):\n` +
+          topCats.map((c, i) => `${i + 1}. ${c.name} — ${fmtMoney(c.gross_sales)} so'm (${c.items_sold} dona/kg, foyda: ${fmtMoney(c.profit)} so'm)`).join('\n'),
+        analytics_rows: topCats.map((c) => ({
+          name: c.name,
+          sub: `${c.items_sold} birlik | Foyda: ${fmtMoney(c.profit)} so'm (${c.margin}%)`,
+          value: `${fmtMoney(c.gross_sales)} so'm`,
+        })),
+      };
+    }
+    const header = resCat.matched
+      .map((c) => `${c.name}: ${fmtMoney(c.gross_sales)} so'm (${c.items_sold} birlik, sof foyda: ${fmtMoney(c.profit)} so'm, marja: ${c.margin}%)`)
+      .join('\n');
+    const topStr = resCat.top_products.length
+      ? `\n\nIchidagi top tovarlar:\n` + resCat.top_products.slice(0, 6).map((p, i) => `${i + 1}. ${p.name} — ${p.items_sold} ${p.unit} (${fmtMoney(p.gross_sales)} so'm)`).join('\n')
+      : '';
+    return {
+      reply: `${resCat.label} bo'yicha kategoriya:\n${header}${topStr}`,
+      analytics_rows: resCat.top_products.slice(0, 8).map((p) => ({
+        name: p.name,
+        sub: `${p.items_sold} ${p.unit} sotilgan | Qoldiq: ${p.stock} ${p.unit}`,
+        value: `${fmtMoney(p.gross_sales)} so'm`,
+      })),
+    };
+  }
+
+  if (action === 'product_sales') {
+    const q = (intent.query || '').trim() || (reqBody?.last_product?.name || '');
+    if (!q) return { reply: "Qaysi mahsulot savdosini ko'rish kerakligini yozing." };
+    const resProd = await bito.queryProductSales(q, period);
+    if (!resProd.items.length) {
+      return { reply: `"${q}" bo'yicha mahsulot topilmadi.` };
+    }
+    const soldOnes = resProd.items.filter((x) => x.items_sold > 0);
+    const summaryLine = soldOnes.length
+      ? `Jami sotilgan: ${resProd.total_qty_sold} birlik | Tushum: ${fmtMoney(resProd.total_gross_sales)} so'm${resProd.total_est_profit > 0 ? ` | Taxminiy foyda: ${fmtMoney(resProd.total_est_profit)} so'm` : ''}`
+      : `${resProd.label} davrida bu mahsulotdan sotuv bo'lmagan.`;
+    const rowsText = resProd.items
+      .slice(0, 8)
+      .map((p, i) => `${i + 1}. ${p.name} — ${p.items_sold} ${p.unit} (${fmtMoney(p.gross_sales)} so'm) | Qoldiq: ${p.stock} ${p.unit}`)
+      .join('\n');
+    return {
+      reply: `"${q}" (${resProd.label}):\n${summaryLine}\n\n${rowsText}`,
+      analytics_rows: resProd.items.slice(0, 8).map((p) => ({
+        name: p.name,
+        sub: `Qoldiq: ${p.stock} ${p.unit}${p.profit_known ? ` | Taxminiy foyda: ${fmtMoney(p.est_profit)} so'm` : ''}`,
+        value: `${p.items_sold} ${p.unit} (${fmtMoney(p.gross_sales)} so'm)`,
+      })),
+    };
+  }
+
+  if (action === 'top_products') {
+    const dash = await bito.getAnalyticsDashboard(period);
+    const isDemand = intent.mode === 'demand';
+    const list = isDemand && dash.high_demand_low_stock.length ? dash.high_demand_low_stock : dash.top_by_sales;
+    const title = isDemand ? `Talabi yuqori va zaxirasi kamaygan tovarlar (${dash.label})` : `Eng ko'p sotilgan tovarlar (${dash.label})`;
+    return {
+      reply: fmtMetricList(title, list.slice(0, 10), (p) =>
+        `${p.name} — ${p.items_sold} ${p.unit} (${fmtMoney(p.gross_sales)} so'm) | Qoldiq: ${p.stock} ${p.unit}${p.days_cover !== null ? ` (~${p.days_cover} kun)` : ''}`
+      ),
+      analytics_rows: list.slice(0, 10).map((p) => ({
+        name: p.name,
+        sub: `Sotilgan: ${p.items_sold} ${p.unit} | Qoldiq: ${p.stock} ${p.unit}${p.days_cover !== null ? ` (~${p.days_cover} kun)` : ''}`,
+        value: `${fmtMoney(p.gross_sales)} so'm`,
+      })),
+    };
+  }
+
+  if (action === 'profitable_products') {
+    const dash = await bito.getAnalyticsDashboard(period);
+    const list = dash.top_by_profit.slice(0, 10);
+    return {
+      reply: fmtMetricList(`Eng ko'p foyda keltirgan tovarlar (${dash.label})`, list, (p) =>
+        `${p.name} — +${fmtMoney(p.est_profit)} so'm foyda (${p.items_sold} ${p.unit}, savdo: ${fmtMoney(p.gross_sales)} so'm)`
+      ),
+      analytics_rows: list.map((p) => ({
+        name: p.name,
+        sub: `${p.items_sold} ${p.unit} | Savdo: ${fmtMoney(p.gross_sales)} so'm`,
+        value: `+${fmtMoney(p.est_profit)} so'm`,
+      })),
+    };
+  }
+
+  if (action === 'problem_products') {
+    const dash = await bito.getAnalyticsDashboard(period);
+    const s = dash.problem_summary;
+    const list = dash.problems.slice(0, 12);
+    const header = `Muammoli tovarlar (${dash.label}):\nManfiy qoldiq: ${s.negative_stock} | Qoldiq 0 (talab bor): ${s.out_of_stock_demand} | Zarar narx: ${s.selling_below_cost} | Narxi 0: ${s.missing_price} | Sotilmayotgan (14+ kun): ${s.dead_stock}`;
+    return {
+      reply: `${header}\n\nAsosiylari:\n` + list.map((p, i) => `${i + 1}. ${p.name} — ${p.problem_reason}`).join('\n'),
+      analytics_rows: list.map((p) => ({
+        name: p.name,
+        sub: `Qoldiq: ${p.stock} ${p.unit} | Kelish: ${fmtMoney(p.cost)} | Sotish: ${fmtMoney(p.sell)}`,
+        value: p.problem_reason,
+      })),
+    };
+  }
+
+  if (action === 'analytics_overview') {
+    const dash = await bito.getAnalyticsDashboard(period);
+    return {
+      reply: `${dash.label} tahlil kartasi:`,
+      report: dash.summary,
+      dashboard_preview: dash,
+    };
   }
 
   if (action === 'check_stock') {
@@ -1010,7 +1151,9 @@ app.post('/api/chat', requireAuth, async (req, res) => {
     const confirms = results.map((r) => r.confirm).filter(Boolean);
     const add_drafts = results.map((r) => r.add_draft).filter(Boolean);
     const products = results.flatMap((r) => r.products || []);
+    const analytics_rows = results.flatMap((r) => r.analytics_rows || []);
     const report = results.find((r) => r.report)?.report;
+    const dashboard_preview = results.find((r) => r.dashboard_preview)?.dashboard_preview;
     const notes = results
       .filter((r) => !r.confirm && !r.add_draft && r.reply)
       .map((r) => r.reply);
@@ -1023,9 +1166,11 @@ app.post('/api/chat', requireAuth, async (req, res) => {
     res.json({
       reply: headerParts.join('\n') || 'Natija:',
       ...(products.length ? { products, last_product: products[0] } : {}),
+      ...(analytics_rows.length ? { analytics_rows } : {}),
       ...(confirms.length ? { confirms } : {}),
       ...(add_drafts.length ? { add_drafts } : {}),
       ...(report ? { report } : {}),
+      ...(dashboard_preview ? { dashboard_preview } : {}),
     });
   } catch (e) {
     res.status(500).json({ detail: e.message });
@@ -1124,6 +1269,18 @@ app.post('/api/chat/confirm', requireAuth, async (req, res) => {
       return res.json({ ok: true, reply: `${p.targets.length} ta mahsulotning bosh harfi katta harfga o'zgartirildi.` });
     }
     res.json({ ok: false, reply: "Noma'lum amal." });
+  } catch (e) {
+    res.status(500).json({ detail: e.message });
+  }
+});
+
+app.get('/api/analytics/dashboard', requireAuth, async (req, res) => {
+  try {
+    const rawP = String(req.query.period || 'today').trim();
+    const period = ['today', 'yesterday', 'week', 'month'].includes(rawP) ? rawP : 'today';
+    const force = req.query.force === '1';
+    const data = await bito.getAnalyticsDashboard(period, force);
+    res.json(data);
   } catch (e) {
     res.status(500).json({ detail: e.message });
   }

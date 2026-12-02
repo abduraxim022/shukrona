@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import {
+  BarChart3,
   BookOpen,
   Bot,
   Camera,
@@ -15,7 +16,7 @@ import {
 import { Button } from './ui/button';
 import { Input } from './ui/input';
 
-type SectionId = 'all' | 'warehouse' | 'invoice' | 'add' | 'chat' | 'scanner' | 'general';
+type SectionId = 'all' | 'warehouse' | 'invoice' | 'add' | 'dashboard' | 'chat' | 'scanner' | 'general';
 
 interface GuideItem {
   title: string;
@@ -87,8 +88,27 @@ const SECTIONS: GuideSection[] = [
         desc: "Nom yozishingiz bilan mos tovarlar chiqadi yoki kamera tugmasi bilan shtrix-kodni skanerlang — tovar darhol tanlanib, joriy kelish va sotish narxlari avtomatik to'ldiriladi.",
       },
       {
-        title: "Jami summa, ro'yxatda tahrirlash va bittada yuklash",
-        desc: "Miqdor va kelish narxi kiritilganda shu mahsulotning jami summasi (masalan 10 × 17 000 = 170 000 so'm) ko'rinadi. Har bir tovardan keyin \"Ro'yxatga saqlash\" ni bosing. Pastdagi ro'yxatdagi istalgan mahsulotni qalam ikonkasi bilan tahrirlay olasiz. Agar taminotchi tanlanmasa, yuklashdan oldin tasdiq oynasi chiqadi.",
+        title: "Jami summa, aqlli tavsiyalar, saqlash va bittada yuklash",
+        desc: "Kiritilgan barcha maydonlar qurilmada avtomatik saqlanib turadi — sahifa yangilansa yoki boshqa bo'limga o'tsangiz ham ma'lumot yo'qolmaydi. Yangi yoki mavjud mahsulot nomiga qarab bot darhol mos Kategoriya va Taminotchini 1-bosishda tavsiya qiladi. Qidiruv maydonidagi X tugmasi esa satrni bir zumda tozalaydi.",
+      },
+    ],
+  },
+  {
+    id: 'dashboard',
+    label: 'Tahlil',
+    icon: BarChart3,
+    items: [
+      {
+        title: "Savdo, foyda va to'lovlar paneli",
+        desc: "Bugun, Kecha, 7 kun va Shu oy kesimida jami savdo, sof foyda, cheklar soni, o'rtacha chek hamda Naqd/Karta tushumlarini ko'rsatadi.",
+      },
+      {
+        title: 'Xodimlar, Kategoriyalar va Top tovarlar',
+        desc: "Qaysi xodim qancha savdo qilgani, kategoriyalar ulushi va foyda marjasi, eng ko'p sotilgan, eng foydali va talab yuqori bo'lib zaxirasi tugayotgan tovarlar ro'yxatini kuzatasiz.",
+      },
+      {
+        title: 'Muammoli tovarlar nazorati',
+        desc: "Manfiy qoldiq, talab bor lekin qoldiq 0, zarar/foydasiz narx, narxi 0 bo'lgan yoki 14+ kundan beri sotilmayotgan tovarlarni alohida filtrlab ko'rsatadi.",
       },
     ],
   },
@@ -97,6 +117,21 @@ const SECTIONS: GuideSection[] = [
     label: 'AI Chat',
     icon: Bot,
     items: [
+      {
+        title: 'Suhbatlar arxivi va Yangi chat',
+        desc: "Har bir suhbat avtomatik saqlanib boradi. Yuqoridagi \"Arxiv\" tugmasi orqali oldingi suhbatlarga qaytishingiz yoki \"Yangi chat\" bilan toza suhbat boshlashingiz mumkin.",
+      },
+      {
+        title: 'Bito.uz dan jonli hisobot va tahlil sorash',
+        desc: "Endi AI Chat dan to'g'ridan-to'g'ri xodimlar savdosi, muayyan kategoriya (masalan mevadan qancha savdo bo'ldi), muayyan tovar (nechta Pepsi sotildi), eng foydali va muammoli tovarlarni so'rashingiz mumkin.",
+        examples: [
+          'bugun xodimlar qancha savdo qildi',
+          'mevadan haftada qancha savdo boldi',
+          'bugun nechta pepsi sotildi',
+          'qaysi tovarlar eng kop foyda keltirdi',
+          'muammoli tovarlarni korsat',
+        ],
+      },
       {
         title: 'Savdo hisoboti (Naqd va Kartalar)',
         desc: "Kunlik, kechagi, haftalik yoki oylik jami savdo, sof foyda, cheklar soni va to'lov turlari (Naqd, Uzcard, Humo, Visa) bo'yicha hisobot beradi.",

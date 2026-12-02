@@ -400,12 +400,29 @@ export default function InvoiceTab({ meta }: Props) {
                     {matchOpenIdx === idx && (
                       <div className="mt-2 rounded-lg border border-zinc-200 dark:border-zinc-800 bg-zinc-50 dark:bg-zinc-950/60 p-2 flex flex-col gap-1.5">
                         <div className="flex gap-1.5">
-                          <Input
-                            placeholder="Ombordan aniq mahsulot nomi yoki shtrix-kod..."
-                            value={matchQ}
-                            onChange={(e) => setMatchQ(e.target.value)}
-                            onKeyDown={(e) => e.key === 'Enter' && runWarehouseSearch(matchQ)}
-                          />
+                          <div className="relative flex-1 min-w-0">
+                            <Input
+                              placeholder="Ombordan aniq mahsulot nomi yoki shtrix-kod..."
+                              value={matchQ}
+                              onChange={(e) => setMatchQ(e.target.value)}
+                              onKeyDown={(e) => e.key === 'Enter' && runWarehouseSearch(matchQ)}
+                              className={matchQ ? 'pr-8' : ''}
+                            />
+                            {matchQ && (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setMatchQ('');
+                                  setMatchResults([]);
+                                }}
+                                title="Tozalash"
+                                aria-label="Qidiruvni tozalash"
+                                className="absolute right-2 top-1/2 -translate-y-1/2 p-1 rounded-full text-zinc-400 hover:text-zinc-700 dark:hover:text-zinc-200 cursor-pointer"
+                              >
+                                <X className="h-3.5 w-3.5" />
+                              </button>
+                            )}
+                          </div>
                           <Button
                             type="button"
                             variant="outline"

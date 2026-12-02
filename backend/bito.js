@@ -1185,21 +1185,26 @@ function tashkentRange(period = 'today') {
   let startUtcMs = Date.UTC(y, m, d, 0, 0, 0, 0) - offsetMs;
   let endUtcMs = Date.UTC(y, m, d, 23, 59, 59, 999) - offsetMs;
   let label = 'Bugungi savdo';
+  let periodDays = 1;
 
   if (period === 'yesterday') {
     startUtcMs -= 86400 * 1000;
     endUtcMs -= 86400 * 1000;
     label = 'Kechagi savdo';
+    periodDays = 1;
   } else if (period === 'week') {
     startUtcMs -= 6 * 86400 * 1000;
     label = 'Oxirgi 7 kunlik savdo';
+    periodDays = 7;
   } else if (period === 'month') {
     startUtcMs = Date.UTC(y, m, 1, 0, 0, 0, 0) - offsetMs;
     label = 'Shu oylik savdo';
+    periodDays = Math.max(1, d);
   }
 
   return {
     label,
+    periodDays,
     fromDate: new Date(startUtcMs).toISOString(),
     toDate: new Date(endUtcMs).toISOString(),
   };
@@ -1230,5 +1235,300 @@ export async function getSalesReport(period = 'today') {
       refund: Number(row.refund || 0),
       profit: Number(row.profit || 0),
     })),
+  };
+}
+
+const snapshotCache = new Map();
+const snapshotInFlight = new Map();
+const dashboardCache = new Map();
+const dashboardInFlight = new Map();
+const ANALYTICS_TTL_MS = 60_000;
+
+export async function fetchProductSalesSnapshot(period = 'today', force = false) {
+  const key = period || 'today';
+  const cached = snapshotCache.get(key);
+  if (!force && cached && Date.now() - cached.ts < ANALYTICS_TTL_MS) {
+    return cached.data;
+  }
+  if (!force && snapshotInFlight.has(key)) {
+    return snapshotInFlight.get(key);
+  }
+  const run = (async () => {
+    try {
+      const { fromDate, toDate, periodDays, label } = tashkentRange(key);
+      const [first, allProds, pricesMap] = await Promise.all([
+        bitoPost('/reports/sales/items/unsold-paging', {
+          page: 1,
+          limit: 500,
+          organization_id: ORG_ID,
+          from_date: fromDate,
+          to_date: toDate,
+        }),
+        getAllProductsCached(),
+        getAllPricesCached(),
+      ]);
+      const batch1 = first?.data?.data || [];
+      const total = Number(first?.data?.total || batch1.length);
+      const rawRows = [...batch1];
+      const maxPages = Math.min(20, Math.ceil(total / 500));
+      if (maxPages >= 2) {
+        const rest = await Promise.all(
+          Array.from({ length: maxPages - 1 }, (_, i) =>
+            bitoPost('/reports/sales/items/unsold-paging', {
+              page: i + 2,
+              limit: 500,
+              organization_id: ORG_ID,
+              from_date: fromDate,
+              to_date: toDate,
+            })
+              .then((r) => r?.data?.data || [])
+              .catch(() => [])
+          )
+        );
+        for (const b of rest) rawRows.push(...b);
+      }
+
+      const prodById = new Map(allProds.map((p) => [p._id || p.id, p]));
+      const seenIds = new Set();
+      const items = [];
+
+      const buildItem = (pid, r = null, prod = null) => {
+        const pr = pricesMap.get(pid) || { cost: 0, sell: 0 };
+        const itemsSold = Number(r?.items_sold || 0);
+        const grossSales = Number(r?.gross_sales || 0);
+        const stock = r && r.quantity !== undefined && r.quantity !== null
+          ? Number(r.quantity)
+          : (prod ? extractStock(prod) : 0);
+        const cost = Number(pr.cost || 0);
+        const sell = Number(pr.sell || 0);
+        const profitKnown = cost > 0 && grossSales > 0;
+        const estProfit = profitKnown ? Math.round(grossSales - itemsSold * cost) : 0;
+        const velocity = periodDays > 0 ? itemsSold / periodDays : itemsSold;
+        const daysCover = velocity > 0 ? Math.round((Math.max(0, stock) / velocity) * 10) / 10 : null;
+        const catObj = Array.isArray(r?.categories) && r.categories[0] ? r.categories[0] : null;
+        return {
+          id: pid,
+          name: r?.product_name || prod?.name || "Noma'lum",
+          unit: r?.measure?.short_name || r?.measure?.name || (prod ? extractUnitName(prod) : 'dona'),
+          category_id: catObj?._id || prod?.category_id || prod?.category?._id || '',
+          category_name: r?.category_name || catObj?.name || prod?.category?.name || 'Kategoriyasiz',
+          stock: Math.round(stock * 1000) / 1000,
+          items_sold: Math.round(itemsSold * 1000) / 1000,
+          gross_sales: Math.round(grossSales),
+          days_in_warehouse: Number(r?.days_in_warehouse || 0),
+          cost,
+          sell,
+          est_profit: estProfit,
+          profit_known: profitKnown,
+          days_cover: daysCover,
+          plu: prod ? extractPlu(prod) : '',
+        };
+      };
+
+      for (const r of rawRows) {
+        const pid = r._id || r.product_id || '';
+        if (!pid || seenIds.has(pid)) continue;
+        seenIds.add(pid);
+        items.push(buildItem(pid, r, prodById.get(pid) || null));
+      }
+      for (const p of allProds) {
+        const pid = p._id || p.id;
+        if (!pid || seenIds.has(pid)) continue;
+        seenIds.add(pid);
+        items.push(buildItem(pid, null, p));
+      }
+
+      const payload = { period: key, label, period_days: periodDays, items };
+      snapshotCache.set(key, { ts: Date.now(), data: payload });
+      return payload;
+    } finally {
+      snapshotInFlight.delete(key);
+    }
+  })();
+  snapshotInFlight.set(key, run);
+  return run;
+}
+
+export function computeProblemProducts(items, limit = 30) {
+  const counts = {
+    negative_stock: 0,
+    out_of_stock_demand: 0,
+    selling_below_cost: 0,
+    missing_price: 0,
+    dead_stock: 0,
+  };
+  const collected = [];
+
+  for (const it of items) {
+    if (it.stock < 0) {
+      counts.negative_stock++;
+      collected.push({ ...it, severity: 100, problem_type: 'negative_stock', problem_reason: `Manfiy qoldiq: ${it.stock} ${it.unit}` });
+    } else if (it.items_sold > 0 && it.stock <= 0) {
+      counts.out_of_stock_demand++;
+      collected.push({ ...it, severity: 90 + Math.min(9, it.items_sold), problem_type: 'out_of_stock_demand', problem_reason: `Tugagan (${it.items_sold} ${it.unit} sotilgan)` });
+    } else if (it.cost > 0 && it.sell > 0 && it.sell <= it.cost) {
+      counts.selling_below_cost++;
+      collected.push({ ...it, severity: 85, problem_type: 'selling_below_cost', problem_reason: `Foydasiz/zarar narx: Kelish ${it.cost} >= Sotish ${it.sell}` });
+    } else if ((it.stock > 0 || it.items_sold > 0) && (it.cost <= 0 || it.sell <= 0)) {
+      counts.missing_price++;
+      const why = it.cost <= 0 && it.sell <= 0 ? 'Kelish va sotish narxi 0' : it.cost <= 0 ? 'Kelish narxi 0' : 'Sotish narxi 0';
+      collected.push({ ...it, severity: 70 + (it.items_sold > 0 ? 10 : 0), problem_type: 'missing_price', problem_reason: why });
+    } else if (it.stock > 0 && it.items_sold === 0 && it.days_in_warehouse >= 14) {
+      counts.dead_stock++;
+      collected.push({ ...it, severity: Math.min(60, 20 + it.days_in_warehouse / 5), problem_type: 'dead_stock', problem_reason: `${it.days_in_warehouse} kundan beri sotilmagan` });
+    }
+  }
+
+  collected.sort((a, b) => b.severity - a.severity || b.gross_sales - a.gross_sales || b.stock - a.stock);
+  return { counts, items: collected.slice(0, limit) };
+}
+
+export async function getAnalyticsDashboard(period = 'today', force = false) {
+  const key = period || 'today';
+  const cached = dashboardCache.get(key);
+  if (!force && cached && Date.now() - cached.ts < ANALYTICS_TTL_MS) {
+    return cached.data;
+  }
+  if (!force && dashboardInFlight.has(key)) {
+    return dashboardInFlight.get(key);
+  }
+  const run = (async () => {
+    try {
+      const { fromDate, toDate, label, periodDays } = tashkentRange(key);
+      const [summary, empRes, catRes, snap] = await Promise.all([
+        getSalesReport(key),
+        bitoPost('/reports/sales/by-employee-pagin', { page: 1, limit: 50, organization_id: ORG_ID, from_date: fromDate, to_date: toDate }),
+        bitoPost('/reports/sales/by-category-pagin', { page: 1, limit: 100, organization_id: ORG_ID, from_date: fromDate, to_date: toDate }),
+        fetchProductSalesSnapshot(key, force),
+      ]);
+
+      const employees = (empRes?.data?.data || [])
+        .map((e) => ({
+          id: e.employee_id || e._id || '',
+          name: e.employee_name || "Noma'lum",
+          gross_sales: Math.round(Number(e.gross_sales || 0)),
+          net_sales: Math.round(Number(e.net_sales || 0)),
+          cost: Math.round(Number(e.cost || 0)),
+          profit: Math.round(Number(e.profit || 0)),
+          receipts: Number(e.receipts || 0),
+          refunds: Number(e.refunds || 0),
+          refund: Math.round(Number(e.refund || 0)),
+          items_sold: Math.round(Number(e.items_sold || 0) * 100) / 100,
+          average_sale: Math.round(Number(e.average_sale || 0)),
+        }))
+        .sort((a, b) => b.gross_sales - a.gross_sales);
+
+      const categories = (catRes?.data?.data || [])
+        .map((c) => ({
+          id: c.category_id || c._id || '',
+          name: c.category_name === 'No Category' || !c.category_name ? 'Kategoriyasiz' : c.category_name,
+          gross_sales: Math.round(Number(c.gross_sales || 0)),
+          net_sales: Math.round(Number(c.net_sales || 0)),
+          cost: Math.round(Number(c.cost || 0)),
+          profit: Math.round(Number(c.profit || 0)),
+          items_sold: Math.round(Number(c.items_sold || 0) * 100) / 100,
+          refund: Math.round(Number(c.refund || 0)),
+          margin: Math.round(Number(c.margin || 0) * 10) / 10,
+        }))
+        .sort((a, b) => b.gross_sales - a.gross_sales);
+
+      const active = snap.items.filter((x) => x.items_sold > 0 || x.gross_sales > 0);
+      const top_by_sales = [...active].sort((a, b) => b.gross_sales - a.gross_sales).slice(0, 15);
+      const top_by_qty = [...active].sort((a, b) => b.items_sold - a.items_sold).slice(0, 15);
+      const top_by_profit = [...active]
+        .filter((x) => x.profit_known && x.est_profit > 0)
+        .sort((a, b) => b.est_profit - a.est_profit)
+        .slice(0, 15);
+
+      const high_demand_low_stock = [...active]
+        .filter((x) => x.stock <= 0 || (x.days_cover !== null && x.days_cover <= 5))
+        .sort((a, b) => b.items_sold - a.items_sold)
+        .slice(0, 15);
+
+      const problemData = computeProblemProducts(snap.items, 30);
+
+      const result = {
+        period: key,
+        label,
+        period_days: periodDays,
+        generated_at: new Date().toISOString(),
+        summary,
+        active_products_count: active.length,
+        total_products_count: snap.items.length,
+        employees,
+        categories,
+        top_by_sales,
+        top_by_qty,
+        top_by_profit,
+        high_demand_low_stock,
+        problem_summary: problemData.counts,
+        problems: problemData.items,
+      };
+      dashboardCache.set(key, { ts: Date.now(), data: result });
+      return result;
+    } finally {
+      dashboardInFlight.delete(key);
+    }
+  })();
+  dashboardInFlight.set(key, run);
+  return run;
+}
+
+export async function queryCategorySales(query, period = 'today') {
+  const dash = await getAnalyticsDashboard(period);
+  const snap = await fetchProductSalesSnapshot(period);
+  const qn = normSearch(query || '');
+  const matched = dash.categories
+    .map((c) => ({ c, sc: fuzzyMatchScore(qn, normSearch(c.name)) }))
+    .filter((x) => x.sc >= 1.2 || (qn && normSearch(x.c.name).includes(qn)))
+    .sort((a, b) => b.sc - a.sc || b.c.gross_sales - a.c.gross_sales)
+    .map((x) => x.c);
+
+  const catIds = new Set(matched.map((c) => c.id).filter(Boolean));
+  const topProducts = snap.items
+    .filter((it) => it.items_sold > 0 && (catIds.has(it.category_id) || (qn && normSearch(it.category_name).includes(qn))))
+    .sort((a, b) => b.gross_sales - a.gross_sales)
+    .slice(0, 10);
+
+  return {
+    period,
+    label: dash.label,
+    matched,
+    top_products: topProducts,
+    all_categories: dash.categories.slice(0, 12),
+  };
+}
+
+export async function queryProductSales(query, period = 'today') {
+  const snap = await fetchProductSalesSnapshot(period);
+  const qn = normSearch(query || '');
+  if (!qn) {
+    return { period, label: snap.label, items: snap.items.filter((x) => x.items_sold > 0).slice(0, 10) };
+  }
+  const scored = snap.items
+    .map((it) => {
+      const nn = normSearch(it.name);
+      let sc = 0;
+      if (nn === qn) sc = 5.0;
+      else if (nn.startsWith(qn)) sc = 4.2;
+      else if (nn.includes(qn)) sc = 3.6;
+      else sc = fuzzyMatchScore(qn, nn);
+      return { it, sc };
+    })
+    .filter((x) => x.sc >= 1.2)
+    .sort((a, b) => {
+      if (Math.abs(a.sc - b.sc) > 0.6) return b.sc - a.sc;
+      return b.it.items_sold - a.it.items_sold || b.it.stock - a.it.stock;
+    })
+    .slice(0, 12)
+    .map((x) => x.it);
+
+  return {
+    period,
+    label: snap.label,
+    items: scored,
+    total_qty_sold: Math.round(scored.reduce((s, x) => s + x.items_sold, 0) * 1000) / 1000,
+    total_gross_sales: scored.reduce((s, x) => s + x.gross_sales, 0),
+    total_est_profit: scored.reduce((s, x) => s + (x.profit_known ? x.est_profit : 0), 0),
   };
 }

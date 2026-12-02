@@ -134,8 +134,16 @@ Amal turlari:
 15) Mahsulot narxini o'zgartirish ("ca bruni narxini 8999 qil", "non sotish narxini 5000 qil", "baranki kelish narxini 12000 sotish 15000 qil"): {"action": "update_price", "product_query": "...", "purchase_price": null, "selling_price": null}
    (Eslatma: agar faqat "narxini ... qil" deyilsa va "kelish" deyilmasa -> selling_price ga yozing, purchase_price ni null qoldiring!)
 16) Mahsulotni o'chirish ("non mahsulotini ochir", "shuni delete qil"): {"action": "delete_product", "product_query": "..."}
-17) Savdo hisoboti ("bugun qancha savdo boldi", "kecha savdo", "haftalik savdo", "oylik savdo", "karta naqd uzcard humo hisobot"): {"action": "sales_report", "period": "today | yesterday | week | month"}
-18) Oddiy javob: {"action": "reply", "text": "..."}
+17) Umumiy savdo hisoboti ("bugun qancha savdo boldi", "kecha savdo", "haftalik savdo", "oylik savdo", "karta naqd uzcard humo hisobot"): {"action": "sales_report", "period": "today | yesterday | week | month"}
+18) Xodimlar / sotuvchilar hisoboti ("xodimlar haqida malumot", "bugun kim qancha savdo qildi", "sotuvchilar hisoboti"): {"action": "employee_report", "period": "today | yesterday | week | month"}
+19) Muayyan kategoriya savdosi ("mevadan qancha savdo boldi", "ichimliklar kategoriyasi savdosi", "bugun sut mahsulotlaridan qancha savdo"): {"action": "category_sales", "query": "...", "period": "today | yesterday | week | month"}
+20) Muayyan mahsulot savdosi ("bugun nechta pepsi sotildi", "haftada qancha banan sotildi", "shundan nechta ketdi"): {"action": "product_sales", "query": "...", "period": "today | yesterday | week | month"}
+21) Eng ko'p sotilgan yoki talab yuqori tovarlar ("qaysi tovarlar kop sotildi", "qaysi biriga talab kop", "zaxirasi tugayotgan talabgir tovarlar"): {"action": "top_products", "mode": "sales | demand", "period": "today | yesterday | week | month"}
+22) Eng ko'p foyda keltiradigan tovarlar ("qaysi tovarlar kop foyda keltiradi", "eng foydali mahsulotlar"): {"action": "profitable_products", "period": "today | yesterday | week | month"}
+23) Muammoli tovarlar ("muammoli tovarlar", "manfiy qoldiq", "narxi 0 tovarlar", "zarariga sotilayotgan", "sotilmayotgan tovarlar"): {"action": "problem_products", "period": "today | yesterday | week | month"}
+24) To'liq tahlil / dashboard ("bito haqida toliq hisobot ber", "umumiy tahlil", "dashboard"): {"action": "analytics_overview", "period": "today | yesterday | week | month"}
+25) Oddiy javob: {"action": "reply", "text": "..."}
+(Eslatma: agar vaqt/davr aytilmasa -> period: "today" deb oling; "shu hafta" / "haftalik" -> "week"; "shu oy" / "oylik" -> "month"; "kecha" -> "yesterday".)
 Faqat JSON qaytaring!`;
   return cleanJson(await geminiCall([prompt]));
 }

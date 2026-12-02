@@ -101,6 +101,85 @@ export interface SalesReport {
   }[];
 }
 
+export interface AnalyticsRow {
+  name: string;
+  sub?: string;
+  value: string;
+}
+
+export interface DashboardProductMetric {
+  id: string;
+  name: string;
+  unit: string;
+  category_id: string;
+  category_name: string;
+  stock: number;
+  items_sold: number;
+  gross_sales: number;
+  days_in_warehouse: number;
+  cost: number;
+  sell: number;
+  est_profit: number;
+  profit_known: boolean;
+  days_cover: number | null;
+  plu?: string;
+}
+
+export interface DashboardEmployee {
+  id: string;
+  name: string;
+  gross_sales: number;
+  net_sales: number;
+  cost: number;
+  profit: number;
+  receipts: number;
+  refunds: number;
+  refund: number;
+  items_sold: number;
+  average_sale: number;
+}
+
+export interface DashboardCategory {
+  id: string;
+  name: string;
+  gross_sales: number;
+  net_sales: number;
+  cost: number;
+  profit: number;
+  items_sold: number;
+  refund: number;
+  margin: number;
+}
+
+export interface DashboardProblemItem extends DashboardProductMetric {
+  problem_type: 'negative_stock' | 'out_of_stock_demand' | 'selling_below_cost' | 'missing_price' | 'dead_stock';
+  problem_reason: string;
+}
+
+export interface DashboardData {
+  period: 'today' | 'yesterday' | 'week' | 'month';
+  label: string;
+  period_days: number;
+  generated_at: string;
+  summary: SalesReport;
+  active_products_count: number;
+  total_products_count: number;
+  employees: DashboardEmployee[];
+  categories: DashboardCategory[];
+  top_by_sales: DashboardProductMetric[];
+  top_by_qty: DashboardProductMetric[];
+  top_by_profit: DashboardProductMetric[];
+  high_demand_low_stock: DashboardProductMetric[];
+  problem_summary: {
+    negative_stock: number;
+    out_of_stock_demand: number;
+    selling_below_cost: number;
+    missing_price: number;
+    dead_stock: number;
+  };
+  problems: DashboardProblemItem[];
+}
+
 export interface ChatMessage {
   role: 'user' | 'bot';
   text: string;
@@ -110,6 +189,8 @@ export interface ChatMessage {
   add_draft?: ChatAddDraft;
   add_drafts?: ChatAddDraft[];
   report?: SalesReport;
+  analytics_rows?: AnalyticsRow[];
+  dashboard_preview?: DashboardData;
 }
 
 const TOKEN_KEY = 'shukrona_token';

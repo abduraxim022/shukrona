@@ -482,3 +482,121 @@ export function useCatalogStatus(): CatalogStatus {
   }, []);
   return status;
 }
+
+export function suggestCategoriesForName(
+  name: string,
+  categories: { id: string; name: string }[],
+  limit = 4
+): { id: string; name: string; count: number }[] {
+  const qn = normSearch(name);
+  if (!qn || qn.length < 2 || !categories.length) return [];
+  const catById = new Map(categories.map((c) => [c.id, c]));
+  const scores = new Map<string, { score: number; count: number }>();
+
+  const qWords = fuzzyTokens(qn).coreToks;
+  for (const c of categories) {
+    const cn = normSearch(c.name);
+    if (!cn) continue;
+    let sc = 0;
+    if (cn.includes(qn) || qn.includes(cn)) sc = 6;
+    else if (qWords.some((w) => w.length >= 3 && cn.includes(w))) sc = 3.5;
+    if (sc > 0) scores.set(c.id, { score: sc, count: 1 });
+  }
+
+  for (const item of catalogItems) {
+    const cid = item.p.category_id;
+    if (!cid || !catById.has(cid)) continue;
+    let sc = 0;
+    if (item.norm.includes(qn)) sc = 4;
+    else if (qWords.length) {
+      let hits = 0;
+      for (const w of qWords) {
+        if (w.length >= 2 && item.norm.includes(w)) hits++;
+      }
+      if (hits > 0) sc = (hits / qWords.length) * 3;
+      else {
+        const fs = fuzzyMatchScore(qn, item.norm);
+        if (fs >= 1.5) sc = fs * 0.8;
+      }
+    }
+    if (sc > 0) {
+      const prev = scores.get(cid) || { score: 0, count: 0 };
+      prev.score += sc;
+      prev.count += 1;
+      scores.set(cid, prev);
+    }
+  }
+
+  return [...scores.entries()]
+    .map(([id, v]) => ({ id, name: catById.get(id)!.name, score: v.score, count: v.count }))
+    .sort((a, b) => b.score - a.score)
+    .slice(0, limit)
+    .map(({ id, name: cname, count }) => ({ id, name: cname, count }));
+}
+
+export function suggestSuppliersForContext(
+  opts: {
+    productIds?: string[];
+    directSupplierIds?: string[];
+    categoryIds?: string[];
+    names?: string[];
+    suppliers: { id: string; name: string }[];
+  },
+  limit = 4
+): {
+  suggested: { id: string; name: string }[];
+  orderedSuppliers: { id: string; name: string; suggested: boolean }[];
+} {
+  const { productIds = [], directSupplierIds = [], categoryIds = [], names = [], suppliers } = opts;
+  const supMap = new Map(suppliers.map((s) => [s.id, s]));
+  const scores = new Map<string, number>();
+
+  const bump = (sid: string, w: number) => {
+    if (!sid || !supMap.has(sid)) return;
+    scores.set(sid, (scores.get(sid) || 0) + w);
+  };
+
+  for (const sid of directSupplierIds) bump(sid, 12);
+
+  for (const pid of productIds) {
+    const p = byId.get(pid);
+    if (p?.supplier_ids?.length) {
+      for (const sid of p.supplier_ids) bump(sid, 10);
+    }
+  }
+
+  const catSet = new Set(categoryIds.filter(Boolean));
+  if (catSet.size > 0) {
+    for (const item of catalogItems) {
+      if (catSet.has(item.p.category_id) && item.p.supplier_ids?.length) {
+        for (const sid of item.p.supplier_ids) bump(sid, 2);
+      }
+    }
+  }
+
+  const nameTokens = names.flatMap((n) => fuzzyTokens(normSearch(n)).coreToks).filter((w) => w.length >= 3);
+  if (nameTokens.length > 0 && scores.size < limit) {
+    for (const item of catalogItems) {
+      if (!item.p.supplier_ids?.length) continue;
+      if (nameTokens.some((w) => item.norm.includes(w))) {
+        for (const sid of item.p.supplier_ids) bump(sid, 1.5);
+      }
+    }
+  }
+
+  const suggestedIds = [...scores.entries()]
+    .sort((a, b) => b[1] - a[1])
+    .slice(0, limit)
+    .map(([id]) => id);
+  const sugSet = new Set(suggestedIds);
+  const suggested = suggestedIds.map((id) => supMap.get(id)!).filter(Boolean);
+  const rest = suppliers.filter((s) => !sugSet.has(s.id));
+
+  return {
+    suggested,
+    orderedSuppliers: [
+      ...suggested.map((s) => ({ ...s, suggested: true })),
+      ...rest.map((s) => ({ ...s, suggested: false })),
+    ],
+  };
+}

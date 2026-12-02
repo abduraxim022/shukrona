@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { Bell, BookOpen, Bot, Check, CheckCheck, FileText, Lock, LogOut, Moon, Package, PlusCircle, RefreshCw, Store, Sun, X } from 'lucide-react';
+import { BarChart3, Bell, BookOpen, Bot, Check, CheckCheck, FileText, Lock, LogOut, Moon, Package, PlusCircle, RefreshCw, Store, Sun, X } from 'lucide-react';
 import { apiFetch, setToken } from './api';
 import type { MetaData } from './api';
 import { clearCatalog, initCatalog, syncCatalog } from './catalog';
@@ -11,10 +11,11 @@ import { Input } from './components/ui/input';
 import WarehouseTab from './components/WarehouseTab';
 import InvoiceTab from './components/InvoiceTab';
 import AddProductTab from './components/AddProductTab';
+import DashboardTab from './components/DashboardTab';
 import ChatbotTab from './components/ChatbotTab';
 import GuideModal from './components/GuideModal';
 
-type Tab = 'warehouse' | 'invoice' | 'add' | 'chat';
+type Tab = 'warehouse' | 'invoice' | 'add' | 'dashboard' | 'chat';
 
 export default function App() {
   const [authed, setAuthed] = useState<boolean | null>(null);
@@ -177,6 +178,7 @@ export default function App() {
     { id: 'warehouse', label: 'Ombor', icon: Package },
     { id: 'invoice', label: 'Nakladnoy', icon: FileText },
     { id: 'add', label: "Qo'shish", icon: PlusCircle },
+    { id: 'dashboard', label: 'Tahlil', icon: BarChart3 },
     { id: 'chat', label: 'AI Chat', icon: Bot },
   ];
 
@@ -383,13 +385,14 @@ export default function App() {
             {tab === 'warehouse' && <WarehouseTab meta={meta} onRefreshMeta={loadMeta} />}
             {tab === 'invoice' && <InvoiceTab meta={meta} />}
             {tab === 'add' && <AddProductTab meta={meta} />}
-            {tab === 'chat' && <ChatbotTab meta={meta} />}
+            {tab === 'dashboard' && <DashboardTab />}
+            {tab === 'chat' && <ChatbotTab meta={meta} onOpenDashboard={() => setTab('dashboard')} />}
           </>
         )}
       </main>
 
       <nav className="shrink-0 z-40 border-t border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-950 pb-[env(safe-area-inset-bottom)]">
-        <div className="max-w-5xl mx-auto grid grid-cols-4 h-14">
+        <div className="max-w-5xl mx-auto grid grid-cols-5 h-14">
           {navItems.map((item) => {
             const Icon = item.icon;
             const active = tab === item.id;

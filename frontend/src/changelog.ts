@@ -8,6 +8,19 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    id: '2026-12-02-2210',
+    version: 'v1.14',
+    commit: 'latest',
+    datetime: '2026-12-02 22:10',
+    items: [
+      'Yangi "Tahlil" (Analytics Dashboard) bo\'limi qo\'shildi: jami savdo, sof foyda, xodimlar, kategoriyalar, eng ko\'p sotilgan, eng foydali, talabgir (zaxirasi oz) va muammoli tovarlar (manfiy qoldiq, narx 0, zarar narx, sotilmayotganlar)',
+      'AI Chat endi Bito.uz dan xodimlar, muayyan kategoriya (masalan "mevadan qancha savdo boldi"), muayyan mahsulot ("nechta pepsi sotildi"), foyda va muammoli tovarlar haqida jonli javob beradi',
+      'AI Chat uchun "Arxiv" va "Yangi chat" qo\'shildi — barcha suhbatlar qurilmada saqlanadi va istalgan payt ochib davom ettirish mumkin',
+      'Qo\'shish bo\'limida formalar (Yangi va Mavjud) Bitoga yuborilguncha avtomatik saqlanib turadi hamda mahsulot nomiga qarab Kategoriya va Taminotchi 1-bosishda tavsiya qilinadi',
+      'Ombor, Qo\'shish va Nakladnoy qidiruv maydonlariga tezkor tozalash (X) tugmasi qo\'shildi',
+    ],
+  },
+  {
     id: '2026-12-02-2150',
     version: 'v1.13',
     commit: 'latest',
