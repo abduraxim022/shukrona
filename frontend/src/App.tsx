@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { Bell, BookOpen, Bot, Check, CheckCheck, FileText, Lock, LogOut, Moon, Package, PlusCircle, RefreshCw, Store, Sun, X } from 'lucide-react';
 import { apiFetch, setToken } from './api';
 import type { MetaData } from './api';
+import { clearCatalog, initCatalog, syncCatalog } from './catalog';
 import { CHANGELOG } from './changelog';
 import { Button } from './components/ui/button';
 import { Card, CardContent } from './components/ui/card';
@@ -60,10 +61,14 @@ export default function App() {
   }
 
   async function checkAuth() {
+    initCatalog().catch(() => {});
     try {
       const res = await apiFetch<{ authenticated: boolean }>('/api/auth/check');
       setAuthed(res.authenticated);
-      if (res.authenticated) loadMeta();
+      if (res.authenticated) {
+        loadMeta();
+        syncCatalog(false);
+      }
     } catch {
       setAuthed(false);
     }
@@ -102,6 +107,7 @@ export default function App() {
       setToken(res.token);
       setAuthed(true);
       loadMeta();
+      initCatalog().then(() => syncCatalog(false));
     } catch (err: any) {
       setPinErr(err.message || "PIN kod noto'g'ri");
     }
@@ -109,6 +115,7 @@ export default function App() {
 
   async function handleLogout() {
     await apiFetch('/api/auth/logout', { method: 'POST' }).catch(() => {});
+    clearCatalog();
     setToken('');
     setAuthed(false);
     setPin('');

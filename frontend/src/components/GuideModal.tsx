@@ -37,8 +37,8 @@ const SECTIONS: GuideSection[] = [
     icon: Package,
     items: [
       {
-        title: 'Tezkor qidiruv va skaner',
-        desc: "Qidiruv maydoniga mahsulot nomi, shtrix-kodi yoki PLU raqamini yozishingiz bilan natijalar chiqadi. Kamera tugmasi orqali shtrix-kodni kameradan skanerlab to'g'ridan-to'g'ri topishingiz mumkin.",
+        title: 'Tezkor qidiruv, mahalliy kesh va skaner',
+        desc: "Ilova ochilganida barcha mahsulotlar qurilmangiz xotirasiga (Tezkor kesh) yuklanadi — shuning uchun matn yoki shtrix-kod bo'yicha qidirish kutishsiz, darhol (0ms) chiqadi. Kamera tugmasi bilan shtrix-kod skanerini ochasiz. Yangi qo'shilgan tovarlar ko'rinishi uchun \"Yangilash\" tugmasini bosishingiz mumkin.",
       },
       {
         title: 'Kategoriyalar, Taminotchilar va PLU filtrlari',

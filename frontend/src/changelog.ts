@@ -8,6 +8,16 @@ export interface ChangelogEntry {
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    id: '2026-12-02-0835',
+    version: 'v1.11',
+    commit: 'latest',
+    datetime: '2026-12-02 08:35',
+    items: [
+      'Katta CRM tizimlardagi kabi qurilma xotirasida (IndexedDB) mahalliy katalog keshi yoqildi — ilova ochilganda barcha tovarlar yuklanib olinadi',
+      'Ombor, Qo\'shish va Nakladnoy bo\'limlarida oddiy matn hamda shtrix-kod skaneri orqali qidiruv kutishsiz, darhol chiqadigan bo\'ldi',
+    ],
+  },
+  {
     id: '2026-12-02-0825',
     version: 'v1.10',
     commit: 'latest',

@@ -3,6 +3,7 @@ export interface Product {
   name: string;
   sku: string;
   barcode: string;
+  barcodes?: string[];
   plu: string;
   stock: number;
   unit: string;

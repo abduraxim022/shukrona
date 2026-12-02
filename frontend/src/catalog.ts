@@ -1,0 +1,448 @@
+import { useEffect, useState } from 'react';
+import { apiFetch } from './api';
+import type { Product } from './api';
+
+const DB_NAME = 'shukrona_crm_db';
+const DB_STORE = 'catalog_store';
+const DB_KEY = 'main';
+
+const CYR_TO_LAT: Record<string, string> = {
+  а: 'a', б: 'b', в: 'v', г: 'g', д: 'd', е: 'e', ё: 'yo',
+  ж: 'j', з: 'z', и: 'i', й: 'y', к: 'k', л: 'l', м: 'm',
+  н: 'n', о: 'o', п: 'p', р: 'r', с: 's', т: 't', у: 'u',
+  ф: 'f', х: 'x', ц: 'ts', ч: 'ch', ш: 'sh', щ: 'sh',
+  ъ: '', ы: 'i', ь: '', э: 'e', ю: 'yu', я: 'ya',
+  ў: "o'", қ: 'q', ғ: "g'", ҳ: 'h',
+  А: 'A', Б: 'B', В: 'V', Г: 'G', Д: 'D', Е: 'E', Ё: 'Yo',
+  Ж: 'J', З: 'Z', И: 'I', Й: 'Y', К: 'K', Л: 'L', М: 'M',
+  Н: 'N', О: 'O', П: 'P', Р: 'R', С: 'S', Т: 'T', У: 'U',
+  Ф: 'F', Х: 'X', Ц: 'Ts', Ч: 'Ch', Ш: 'Sh', Щ: 'Sh',
+  Ъ: '', Ы: 'I', Ь: '', Э: 'E', Ю: 'Yu', Я: 'Ya',
+  Ў: "O'", Қ: 'Q', Ғ: "G'", Ҳ: 'H',
+};
+
+function toLatin(text: string): string {
+  if (!text) return '';
+  let out = '';
+  for (const ch of text) out += CYR_TO_LAT[ch] ?? ch;
+  return out.trim();
+}
+
+export function normSearch(text: string): string {
+  if (!text) return '';
+  let s = toLatin(text).toLowerCase();
+  for (const ch of ["'", '’', '‘', 'ʻ', '`', 'ʼ', 'ˈ', '"', '-', '_']) {
+    s = s.split(ch).join('');
+  }
+  return s.split(/\s+/).filter(Boolean).join(' ');
+}
+
+const UNIT_STOPWORDS = new Set(['kg', 'gr', 'g', 'ml', 'l', 'litr', 'dona', 'ta', 'sht', 'up', 'pachka']);
+
+function fuzzyTokens(normText: string) {
+  const s = normText.replace(/(\d)([a-z])/g, '$1 $2').replace(/([a-z])(\d)/g, '$1 $2');
+  const allToks = s.split(/[^a-z0-9]+/).filter((w) => w.length >= 2);
+  const coreToks = allToks.filter((w) => !UNIT_STOPWORDS.has(w) && !/^\d+$/.test(w));
+  return { allToks, coreToks: coreToks.length ? coreToks : allToks };
+}
+
+function similarity(a: string, b: string): number {
+  if (a === b) return 1;
+  if (!a.length || !b.length) return 0;
+  const maxLen = Math.max(a.length, b.length);
+  if (Math.abs(a.length - b.length) / maxLen > 0.35) return 0;
+  let prev = new Uint16Array(b.length + 1);
+  let curr = new Uint16Array(b.length + 1);
+  for (let j = 0; j <= b.length; j++) prev[j] = j;
+  for (let i = 1; i <= a.length; i++) {
+    curr[0] = i;
+    const ai = a.charCodeAt(i - 1);
+    for (let j = 1; j <= b.length; j++) {
+      const cost = ai === b.charCodeAt(j - 1) ? 0 : 1;
+      const d = prev[j] + 1;
+      const ins = curr[j - 1] + 1;
+      const sub = prev[j - 1] + cost;
+      curr[j] = d < ins ? (d < sub ? d : sub) : (ins < sub ? ins : sub);
+    }
+    const tmp = prev;
+    prev = curr;
+    curr = tmp;
+  }
+  return 1 - prev[b.length] / maxLen;
+}
+
+function fuzzyMatchScore(qn: string, nameN: string): number {
+  if (!qn || !nameN) return 0;
+  const { allToks: qAll, coreToks: qCore } = fuzzyTokens(qn);
+  const { allToks: nAll, coreToks: nCore } = fuzzyTokens(nameN);
+  if (!qCore.length || !nCore.length) return 0;
+
+  const matchedScores: number[] = [];
+  for (const qt of qCore) {
+    let best = 0;
+    for (const nt of nCore) {
+      let r = 0;
+      if (qt === nt) r = 1.0;
+      else if (qt.length >= 3 && nt.length >= 3 && (nt.includes(qt) || qt.includes(nt))) r = 0.9;
+      else r = similarity(qt, nt);
+      if (r > best) best = r;
+    }
+    if (best >= 0.72) matchedScores.push(best);
+  }
+  if (!matchedScores.length) return 0;
+
+  const covQ = matchedScores.length / qCore.length;
+  const covN = matchedScores.length / nCore.length;
+  if (qCore.length === 1) {
+    if (matchedScores[0] < 0.78) return 0;
+  } else {
+    if (matchedScores.length < 2 && covQ < 0.5) return 0;
+    if (Math.max(covQ, covN) < 0.45) return 0;
+  }
+
+  const overall = similarity([...qAll].sort().join(' '), [...nAll].sort().join(' '));
+  const avgTok = matchedScores.reduce((s, v) => s + v, 0) / matchedScores.length;
+  return 1.0 + covQ + 0.5 * avgTok + 0.4 * overall;
+}
+
+interface StoredCatalog {
+  items: Product[];
+  version: string;
+  syncedAt: number;
+}
+
+interface IndexedItem {
+  p: Product;
+  norm: string;
+  bcs: string[];
+  skuLower: string;
+}
+
+export interface CatalogStatus {
+  count: number;
+  ready: boolean;
+  syncing: boolean;
+  syncedAt: number;
+  version: string;
+}
+
+let catalogItems: IndexedItem[] = [];
+const byId = new Map<string, Product>();
+const byBarcode = new Map<string, Product>();
+const byPlu = new Map<string, Product>();
+let currentVersion = '';
+let lastSyncedAt = 0;
+let isSyncing = false;
+let idbLoaded = false;
+let initPromise: Promise<void> | null = null;
+let syncPromise: Promise<void> | null = null;
+const listeners = new Set<() => void>();
+
+function notify() {
+  for (const fn of listeners) fn();
+}
+
+function buildIndexes(list: Product[]) {
+  byId.clear();
+  byBarcode.clear();
+  byPlu.clear();
+  catalogItems = list.map((p) => {
+    const bcs: string[] = [];
+    if (p.barcode) bcs.push(p.barcode.trim());
+    for (const extra of p.barcodes || []) {
+      const c = String(extra || '').trim();
+      if (c && !bcs.includes(c)) bcs.push(c);
+    }
+    byId.set(p.id, p);
+    for (const bc of bcs) {
+      if (bc && !byBarcode.has(bc)) byBarcode.set(bc, p);
+    }
+    if (p.plu && !byPlu.has(p.plu.trim())) {
+      byPlu.set(p.plu.trim(), p);
+    }
+    return {
+      p,
+      norm: normSearch(p.name || ''),
+      bcs,
+      skuLower: (p.sku || '').trim().toLowerCase(),
+    };
+  });
+}
+
+function openDb(): Promise<IDBDatabase | null> {
+  return new Promise((resolve) => {
+    if (typeof indexedDB === 'undefined') {
+      resolve(null);
+      return;
+    }
+    try {
+      const req = indexedDB.open(DB_NAME, 1);
+      req.onupgradeneeded = () => {
+        const db = req.result;
+        if (!db.objectStoreNames.contains(DB_STORE)) db.createObjectStore(DB_STORE);
+      };
+      req.onsuccess = () => resolve(req.result);
+      req.onerror = () => resolve(null);
+    } catch {
+      resolve(null);
+    }
+  });
+}
+
+async function readStoredCatalog(): Promise<StoredCatalog | null> {
+  const db = await openDb();
+  if (!db) return null;
+  return new Promise((resolve) => {
+    try {
+      const tx = db.transaction(DB_STORE, 'readonly');
+      const req = tx.objectStore(DB_STORE).get(DB_KEY);
+      req.onsuccess = () => resolve((req.result as StoredCatalog) || null);
+      req.onerror = () => resolve(null);
+    } catch {
+      resolve(null);
+    }
+  });
+}
+
+async function writeStoredCatalog(data: StoredCatalog): Promise<void> {
+  const db = await openDb();
+  if (!db) return;
+  await new Promise<void>((resolve) => {
+    try {
+      const tx = db.transaction(DB_STORE, 'readwrite');
+      tx.objectStore(DB_STORE).put(data, DB_KEY);
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => resolve();
+    } catch {
+      resolve();
+    }
+  });
+}
+
+async function clearStoredCatalog(): Promise<void> {
+  const db = await openDb();
+  if (!db) return;
+  await new Promise<void>((resolve) => {
+    try {
+      const tx = db.transaction(DB_STORE, 'readwrite');
+      tx.objectStore(DB_STORE).delete(DB_KEY);
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => resolve();
+    } catch {
+      resolve();
+    }
+  });
+}
+
+export async function initCatalog(): Promise<void> {
+  if (idbLoaded) return;
+  if (initPromise) return initPromise;
+  initPromise = (async () => {
+    const stored = await readStoredCatalog();
+    if (stored && Array.isArray(stored.items) && stored.items.length > 0 && catalogItems.length === 0) {
+      currentVersion = stored.version || '';
+      lastSyncedAt = stored.syncedAt || 0;
+      buildIndexes(stored.items);
+    }
+    idbLoaded = true;
+    notify();
+  })();
+  return initPromise;
+}
+
+export async function syncCatalog(force = false): Promise<void> {
+  if (syncPromise && !force) return syncPromise;
+  isSyncing = true;
+  notify();
+  const run = (async () => {
+    try {
+      await initCatalog();
+      const params = new URLSearchParams();
+      if (force) params.set('force', '1');
+      else if (currentVersion) params.set('version', currentVersion);
+      const res = await apiFetch<{ unchanged: boolean; version: string; items?: Product[] }>(
+        `/api/products/catalog?${params.toString()}`
+      );
+      if (!res.unchanged && Array.isArray(res.items)) {
+        currentVersion = res.version || '';
+        lastSyncedAt = Date.now();
+        buildIndexes(res.items);
+        writeStoredCatalog({
+          items: res.items,
+          version: currentVersion,
+          syncedAt: lastSyncedAt,
+        }).catch(() => {});
+      } else if (res.version) {
+        currentVersion = res.version;
+        lastSyncedAt = Date.now();
+      }
+    } catch {
+      // Keep any cached IndexedDB catalog active offline or on transient network failure
+    } finally {
+      isSyncing = false;
+      syncPromise = null;
+      notify();
+    }
+  })();
+  syncPromise = run;
+  return run;
+}
+
+export function clearCatalog(): void {
+  catalogItems = [];
+  byId.clear();
+  byBarcode.clear();
+  byPlu.clear();
+  currentVersion = '';
+  lastSyncedAt = 0;
+  idbLoaded = false;
+  initPromise = null;
+  clearStoredCatalog().catch(() => {});
+  notify();
+}
+
+export function patchCatalogProduct(updated: Product): void {
+  if (!updated?.id) return;
+  const list = catalogItems.map((x) => x.p);
+  const idx = list.findIndex((p) => p.id === updated.id);
+  if (idx >= 0) list[idx] = updated;
+  else list.unshift(updated);
+  buildIndexes(list);
+  writeStoredCatalog({
+    items: list,
+    version: currentVersion,
+    syncedAt: lastSyncedAt,
+  }).catch(() => {});
+  notify();
+}
+
+export function mergeCatalogProducts(fetched: Product[]): void {
+  if (!fetched.length || catalogItems.length === 0) return;
+  let changed = false;
+  const list = catalogItems.map((x) => x.p);
+  for (const fp of fetched) {
+    if (!fp?.id) continue;
+    const idx = list.findIndex((p) => p.id === fp.id);
+    if (idx < 0) {
+      list.unshift(fp);
+      changed = true;
+    } else {
+      list[idx] = fp;
+      changed = true;
+    }
+  }
+  if (changed) {
+    buildIndexes(list);
+    writeStoredCatalog({ items: list, version: currentVersion, syncedAt: lastSyncedAt }).catch(() => {});
+    notify();
+  }
+}
+
+export function isCatalogReady(): boolean {
+  return catalogItems.length > 0;
+}
+
+export function findCatalogBarcodeLocal(code: string): Product | null {
+  const clean = (code || '').trim();
+  if (!clean) return null;
+  const direct = byBarcode.get(clean);
+  if (direct) return direct;
+  if (clean.length === 12) {
+    const ean = byBarcode.get('0' + clean);
+    if (ean) return ean;
+  } else if (clean.length === 13 && clean.startsWith('0')) {
+    const upc = byBarcode.get(clean.slice(1));
+    if (upc) return upc;
+  }
+  return null;
+}
+
+export function searchCatalogLocal(query: string, limit = 30): Product[] {
+  const q = (query || '').trim();
+  if (!q || catalogItems.length === 0) return [];
+  const qn = normSearch(q);
+  const qLower = q.toLowerCase();
+
+  const scored: { s: number; p: Product }[] = [];
+  const seen = new Set<string>();
+
+  const exactBc = findCatalogBarcodeLocal(q);
+  if (exactBc) {
+    seen.add(exactBc.id);
+    scored.push({ s: 6.5, p: exactBc });
+  }
+  if (/^\d+$/.test(q)) {
+    const exactPlu = byPlu.get(q);
+    if (exactPlu && !seen.has(exactPlu.id)) {
+      seen.add(exactPlu.id);
+      scored.push({ s: 6.0, p: exactPlu });
+    }
+  }
+
+  const qWords = qn.split(' ').filter((w) => w.length >= 2);
+  for (const item of catalogItems) {
+    const id = item.p.id;
+    if (seen.has(id)) continue;
+
+    if (q.length >= 4 && item.bcs.some((bc) => bc.includes(q))) {
+      seen.add(id);
+      scored.push({ s: 4.5, p: item.p });
+      continue;
+    }
+    if (q.length >= 3 && item.skuLower && item.skuLower === qLower) {
+      seen.add(id);
+      scored.push({ s: 4.4, p: item.p });
+      continue;
+    }
+    if (qn && item.norm.includes(qn)) {
+      seen.add(id);
+      const sc = item.norm === qn ? 5.2 : item.norm.startsWith(qn) ? 4.3 : 3.6;
+      scored.push({ s: sc, p: item.p });
+    } else if (qWords.length > 1 && qWords.every((w) => item.norm.includes(w))) {
+      seen.add(id);
+      scored.push({ s: 3.1, p: item.p });
+    }
+  }
+
+  if (scored.length < 6 && qn.length >= 3) {
+    for (const item of catalogItems) {
+      if (seen.has(item.p.id)) continue;
+      const sc = fuzzyMatchScore(qn, item.norm);
+      if (sc > 0) {
+        seen.add(item.p.id);
+        scored.push({ s: sc, p: item.p });
+      }
+    }
+  }
+
+  scored.sort((a, b) => {
+    const diff = b.s - a.s;
+    if (Math.abs(diff) > 0.35) return diff;
+    return b.p.stock - a.p.stock || diff;
+  });
+
+  return scored.slice(0, limit).map((x) => x.p);
+}
+
+export function getCatalogStatus(): CatalogStatus {
+  return {
+    count: catalogItems.length,
+    ready: catalogItems.length > 0,
+    syncing: isSyncing,
+    syncedAt: lastSyncedAt,
+    version: currentVersion,
+  };
+}
+
+export function useCatalogStatus(): CatalogStatus {
+  const [status, setStatus] = useState<CatalogStatus>(getCatalogStatus);
+  useEffect(() => {
+    const update = () => setStatus(getCatalogStatus());
+    listeners.add(update);
+    update();
+    return () => {
+      listeners.delete(update);
+    };
+  }, []);
+  return status;
+}

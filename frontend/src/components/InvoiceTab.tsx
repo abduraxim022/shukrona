@@ -2,6 +2,13 @@ import { useEffect, useRef, useState } from 'react';
 import { Camera, CheckCircle2, FileImage, Search, Trash2, Upload, X } from 'lucide-react';
 import { apiFetch, fmt } from '../api';
 import type { InvoiceItem, MetaData, Product } from '../api';
+import {
+  findCatalogBarcodeLocal,
+  isCatalogReady,
+  mergeCatalogProducts,
+  searchCatalogLocal,
+  syncCatalog,
+} from '../catalog';
 import { Badge } from './ui/badge';
 import { Button } from './ui/button';
 import { Card, CardContent } from './ui/card';
@@ -30,17 +37,34 @@ export default function InvoiceTab({ meta }: Props) {
   const [matchLoading, setMatchLoading] = useState(false);
   const matchSeqRef = useRef(0);
 
-  async function runWarehouseSearch(q: string) {
+  async function runWarehouseSearch(q: string, forceRemote = false) {
     const clean = q.trim();
     if (!clean) {
       setMatchResults([]);
       return;
     }
+    if (!forceRemote && isCatalogReady()) {
+      const bcHit = findCatalogBarcodeLocal(clean);
+      if (bcHit) {
+        setMatchResults([bcHit]);
+        setMatchLoading(false);
+        return;
+      }
+      const local = searchCatalogLocal(clean, 20);
+      if (local.length > 0) {
+        setMatchResults(local);
+        setMatchLoading(false);
+        return;
+      }
+    }
     const seq = ++matchSeqRef.current;
     setMatchLoading(true);
     try {
       const res = await apiFetch<{ items: Product[] }>(`/api/products/search?q=${encodeURIComponent(clean)}`);
-      if (seq === matchSeqRef.current) setMatchResults(res.items);
+      if (seq === matchSeqRef.current) {
+        if (res.items.length) mergeCatalogProducts(res.items);
+        setMatchResults(res.items);
+      }
     } catch {
       if (seq === matchSeqRef.current) setMatchResults([]);
     } finally {
@@ -54,6 +78,26 @@ export default function InvoiceTab({ meta }: Props) {
     if (!clean) {
       setMatchResults([]);
       return;
+    }
+    if (isCatalogReady()) {
+      const bcHit = findCatalogBarcodeLocal(clean);
+      if (bcHit) {
+        setMatchResults([bcHit]);
+        setMatchLoading(false);
+        return;
+      }
+      const local = searchCatalogLocal(clean, 20);
+      if (local.length > 0) {
+        setMatchResults(local);
+        setMatchLoading(false);
+        return;
+      }
+      if (clean.length < 2) {
+        setMatchResults([]);
+        return;
+      }
+      const t = setTimeout(() => { runWarehouseSearch(clean, true); }, 250);
+      return () => clearTimeout(t);
     }
     const t = setTimeout(() => {
       runWarehouseSearch(clean);
@@ -170,6 +214,7 @@ export default function InvoiceTab({ meta }: Props) {
         (res.new_fail.length ? `\nXato: ${res.new_fail.join(', ')}` : '')
       );
       setItems([]);
+      syncCatalog(false);
     } catch (err: any) {
       setResultOk(false);
       setResultMsg(err.message);

@@ -2,6 +2,14 @@ import { useEffect, useRef, useState } from 'react';
 import { Camera, Loader2, Plus, Search, Trash2, UploadCloud } from 'lucide-react';
 import { apiFetch, fmt } from '../api';
 import type { MetaData, Product } from '../api';
+import {
+  findCatalogBarcodeLocal,
+  isCatalogReady,
+  mergeCatalogProducts,
+  patchCatalogProduct,
+  searchCatalogLocal,
+  syncCatalog,
+} from '../catalog';
 import { Badge } from './ui/badge';
 import { Button } from './ui/button';
 import { Card, CardContent } from './ui/card';
@@ -70,20 +78,51 @@ export default function AddProductTab({ meta }: Props) {
     setSelectedExisting(p);
     setCost(p.cost > 0 ? String(p.cost) : '');
     setSell(p.sell > 0 ? String(p.sell) : '');
+    if (p.cost === 0) {
+      const pid = p.id;
+      apiFetch<{ item: Product | null }>(`/api/products/by-id?id=${encodeURIComponent(pid)}`)
+        .then((res) => {
+          const fresh = res.item;
+          if (!fresh) return;
+          patchCatalogProduct(fresh);
+          setSelectedExisting((cur) => (cur && cur.id === pid ? fresh : cur));
+          setCost((cur) => (!cur && fresh.cost > 0 ? String(fresh.cost) : cur));
+          setSell((cur) => (!cur && fresh.sell > 0 ? String(fresh.sell) : cur));
+        })
+        .catch(() => {});
+    }
   }
 
-  async function findExisting(qOverride?: string, isBarcodeScan = false) {
+  async function findExisting(qOverride?: string, isBarcodeScan = false, forceRemote = false) {
     const q = (qOverride ?? searchQ).trim();
     if (!q) {
       setMatches([]);
       setSelectedExisting(null);
       return;
     }
+    if (!forceRemote && isCatalogReady()) {
+      const bcHit = findCatalogBarcodeLocal(q);
+      if (bcHit) {
+        setMatches([bcHit]);
+        selectProduct(bcHit);
+        setSearching(false);
+        return;
+      }
+      const local = searchCatalogLocal(q, 12);
+      if (local.length > 0) {
+        setMatches(local);
+        if (local.length === 1 || isBarcodeScan) selectProduct(local[0]);
+        else setSelectedExisting(null);
+        setSearching(false);
+        return;
+      }
+    }
     const seq = ++searchSeqRef.current;
     setSearching(true);
     try {
       const res = await apiFetch<{ items: Product[] }>(`/api/products/search?q=${encodeURIComponent(q)}`);
       if (seq !== searchSeqRef.current) return;
+      if (res.items.length) mergeCatalogProducts(res.items);
       setMatches(res.items);
       if (res.items.length === 1 || (isBarcodeScan && res.items.length > 0)) {
         selectProduct(res.items[0]);
@@ -105,6 +144,32 @@ export default function AddProductTab({ meta }: Props) {
       setMatches([]);
       setSelectedExisting(null);
       return;
+    }
+    if (isCatalogReady()) {
+      const bcHit = findCatalogBarcodeLocal(q);
+      if (bcHit) {
+        searchSeqRef.current++;
+        setMatches([bcHit]);
+        selectProduct(bcHit);
+        setSearching(false);
+        return;
+      }
+      const local = searchCatalogLocal(q, 12);
+      if (local.length > 0) {
+        searchSeqRef.current++;
+        setMatches(local);
+        if (local.length === 1) selectProduct(local[0]);
+        else setSelectedExisting(null);
+        setSearching(false);
+        return;
+      }
+      if (q.length < 2) {
+        setMatches([]);
+        setSelectedExisting(null);
+        return;
+      }
+      const t = setTimeout(() => { findExisting(q, false, true); }, 250);
+      return () => clearTimeout(t);
     }
     if (q.length < 2) return;
     const t = setTimeout(() => { findExisting(q); }, 160);
@@ -228,6 +293,7 @@ export default function AddProductTab({ meta }: Props) {
         (res.new_fail.length ? ` Xato: ${res.new_fail.join(', ')}` : '')
       );
       setQueue([]);
+      syncCatalog(false);
     } catch (e: any) {
       setStatusOk(false);
       setStatus(e.message);

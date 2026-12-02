@@ -67,20 +67,28 @@ async function enrichProduct(it, whNames, catMap, supMap, opts = true) {
 
   let cost = 0, sell = 0;
   if (withDetails && pid) {
-    const det = await bito.getProductPricesAndSupplier(pid, needSupplier && supNames.length === 0, needCostFallback);
-    cost = det.cost;
-    sell = det.sell;
-    if (!supNames.length && det.extraSupplier) {
-      supNames.push(det.extraSupplier);
+    if (!needSupplier && !needCostFallback) {
+      const quick = bito.getPricesQuick(pid);
+      cost = quick.cost;
+      sell = quick.sell;
+    } else {
+      const det = await bito.getProductPricesAndSupplier(pid, needSupplier && supNames.length === 0, needCostFallback);
+      cost = det.cost;
+      sell = det.sell;
+      if (!supNames.length && det.extraSupplier) {
+        supNames.push(det.extraSupplier);
+      }
     }
   }
 
   const barcode = String(it.barcode || it.barcodes?.[0]?.barcode || '');
+  const barcodes = Array.isArray(it._bcs) && it._bcs.length ? it._bcs : (barcode ? [barcode] : []);
   return {
     id: pid,
     name: it.name || '',
     sku: String(it.sku || ''),
     barcode,
+    barcodes,
     plu: bito.extractPlu(it),
     stock: bito.extractStock(it),
     unit: bito.extractUnitName(it),
@@ -134,6 +142,53 @@ app.get('/api/meta', requireAuth, async (_req, res) => {
 });
 
 // ── Products ──
+app.get('/api/products/catalog', requireAuth, async (req, res) => {
+  try {
+    const force = req.query.force === '1';
+    const clientVersion = String(req.query.version || '');
+    const [{ whNames, catMap, supMap }, all] = await Promise.all([
+      getMaps(),
+      bito.getAllProductsCached(force),
+      bito.getAllPricesCached(force),
+    ]);
+    const version = bito.getCatalogVersion();
+    if (!force && clientVersion && clientVersion === version) {
+      return res.json({ unchanged: true, version });
+    }
+    const items = await Promise.all(
+      all.map((it) => enrichProduct(it, whNames, catMap, supMap, { withDetails: true, needSupplier: false, needCostFallback: false }))
+    );
+    res.json({ unchanged: false, version, items });
+  } catch (e) {
+    res.status(500).json({ detail: e.message });
+  }
+});
+
+app.get('/api/products/by-id', requireAuth, async (req, res) => {
+  try {
+    const id = String(req.query.id || '').trim();
+    if (!id) return res.json({ item: null });
+    const [{ whNames, catMap, supMap }] = await Promise.all([
+      getMaps(),
+      bito.getAllProductsCached(),
+      bito.getAllPricesCached(),
+    ]);
+    let it = bito.getCachedProductById(id);
+    if (!it) {
+      try {
+        it = (await bito.bitoGet(`/product/get-by-id/${id}`)).data || null;
+        if (it) bito.upsertCachedProduct(it);
+      } catch {}
+    }
+    if (!it) return res.json({ item: null });
+    res.json({
+      item: await enrichProduct(it, whNames, catMap, supMap, { withDetails: true, needSupplier: true, needCostFallback: true }),
+    });
+  } catch (e) {
+    res.status(500).json({ detail: e.message });
+  }
+});
+
 app.get('/api/products/search', requireAuth, async (req, res) => {
   try {
     const q = String(req.query.q || '').trim();

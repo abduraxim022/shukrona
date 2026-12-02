@@ -1,7 +1,16 @@
 import { useEffect, useRef, useState } from 'react';
-import { Barcode, Camera, Factory, Folder, Hash, Pencil, Search, Sparkles, X } from 'lucide-react';
+import { Barcode, Camera, Factory, Folder, Hash, Pencil, RefreshCw, Search, Sparkles, X } from 'lucide-react';
 import { apiFetch, fmt } from '../api';
 import type { MetaData, Product } from '../api';
+import {
+  findCatalogBarcodeLocal,
+  isCatalogReady,
+  mergeCatalogProducts,
+  patchCatalogProduct,
+  searchCatalogLocal,
+  syncCatalog,
+  useCatalogStatus,
+} from '../catalog';
 import { Badge } from './ui/badge';
 import { Button } from './ui/button';
 import { Card, CardContent } from './ui/card';
@@ -38,13 +47,30 @@ export default function WarehouseTab({ meta, onRefreshMeta }: Props) {
   const [edSell, setEdSell] = useState('');
   const [saving, setSaving] = useState(false);
   const searchSeqRef = useRef(0);
+  const catStatus = useCatalogStatus();
 
-  async function runSearch(qOverride?: string) {
+  async function runSearch(qOverride?: string, forceRemote = false) {
     const q = (qOverride ?? query).trim();
     if (!q) {
       setItems([]);
       setMsg('');
       return;
+    }
+    if (!forceRemote && isCatalogReady()) {
+      const bcHit = findCatalogBarcodeLocal(q);
+      if (bcHit) {
+        setItems([bcHit]);
+        setMsg('');
+        setLoading(false);
+        return;
+      }
+      const local = searchCatalogLocal(q, 40);
+      if (local.length > 0) {
+        setItems(local);
+        setMsg('');
+        setLoading(false);
+        return;
+      }
     }
     const seq = ++searchSeqRef.current;
     setLoading(true);
@@ -52,6 +78,7 @@ export default function WarehouseTab({ meta, onRefreshMeta }: Props) {
     try {
       const res = await apiFetch<{ items: Product[] }>(`/api/products/search?q=${encodeURIComponent(q)}`);
       if (seq !== searchSeqRef.current) return;
+      if (res.items.length) mergeCatalogProducts(res.items);
       setItems(res.items);
       if (!res.items.length) setMsg(`"${q}" bo'yicha mahsulot topilmadi.`);
     } catch (e: any) {
@@ -70,12 +97,31 @@ export default function WarehouseTab({ meta, onRefreshMeta }: Props) {
       setMsg('');
       return;
     }
+    if (isCatalogReady()) {
+      const local = searchCatalogLocal(q, 40);
+      if (local.length > 0) {
+        searchSeqRef.current++;
+        setItems(local);
+        setMsg('');
+        setLoading(false);
+        return;
+      }
+      if (q.length < 2) {
+        setItems([]);
+        setMsg(`"${q}" bo'yicha mahsulot topilmadi.`);
+        return;
+      }
+      const timer = setTimeout(() => {
+        runSearch(q, true);
+      }, 280);
+      return () => clearTimeout(timer);
+    }
     if (q.length < 2) return;
     const timer = setTimeout(() => {
       runSearch(q);
-    }, 240);
+    }, 220);
     return () => clearTimeout(timer);
-  }, [query, mode]);
+  }, [query, mode, catStatus.count]);
 
   async function loadByCategory(cid: string) {
     setSelectedCat(cid);
@@ -137,6 +183,20 @@ export default function WarehouseTab({ meta, onRefreshMeta }: Props) {
     setEdCat(p.category_id);
     setEdCost(p.cost > 0 ? String(p.cost) : '');
     setEdSell(p.sell > 0 ? String(p.sell) : '');
+    if (p.cost === 0 || !p.supplier_names.length) {
+      const pid = p.id;
+      apiFetch<{ item: Product | null }>(`/api/products/by-id?id=${encodeURIComponent(pid)}`)
+        .then((res) => {
+          const fresh = res.item;
+          if (!fresh) return;
+          patchCatalogProduct(fresh);
+          setItems((prev) => prev.map((it) => (it.id === pid ? fresh : it)));
+          setEditing((cur) => (cur && cur.id === pid ? fresh : cur));
+          setEdCost((curVal) => (!curVal && fresh.cost > 0 ? String(fresh.cost) : curVal));
+          setEdSell((curVal) => (!curVal && fresh.sell > 0 ? String(fresh.sell) : curVal));
+        })
+        .catch(() => {});
+    }
   }
 
   async function saveEdit() {
@@ -159,27 +219,25 @@ export default function WarehouseTab({ meta, onRefreshMeta }: Props) {
           new_sell: sellChanged ? (edSell.trim() === '' ? 0 : (parseFloat(edSell) || 0)) : null,
         }),
       });
-      setItems((prev) =>
-        prev.map((it) =>
-          it.id === editing.id
-            ? {
-                ...it,
-                name: edName.trim(),
-                plu: res.plu_saved ? edPlu.trim() : it.plu,
-                barcode: edBarcode.trim(),
-                category_id: edCat,
-                category_name: meta.categories.find((c) => c.id === edCat)?.name || it.category_name,
-                cost: costChanged ? (res.cost ?? (parseFloat(edCost) || 0)) : it.cost,
-                sell: sellChanged ? (res.sell ?? (parseFloat(edSell) || 0)) : it.sell,
-              }
-            : it
-        )
-      );
+      const updatedProd: Product = {
+        ...editing,
+        name: edName.trim(),
+        plu: res.plu_saved ? edPlu.trim() : editing.plu,
+        barcode: edBarcode.trim(),
+        barcodes: edBarcode.trim() ? [edBarcode.trim()] : [],
+        category_id: edCat,
+        category_name: meta.categories.find((c) => c.id === edCat)?.name || editing.category_name,
+        cost: costChanged ? (res.cost ?? (parseFloat(edCost) || 0)) : editing.cost,
+        sell: sellChanged ? (res.sell ?? (parseFloat(edSell) || 0)) : editing.sell,
+      };
+      setItems((prev) => prev.map((it) => (it.id === editing.id ? updatedProd : it)));
+      patchCatalogProduct(updatedProd);
       if (!res.plu_saved) {
         alert("Ma'lumotlar saqlandi, lekin Bito API mavjud mahsulot PLU sini yangilashga ruxsat bermadi.");
       }
       setEditing(null);
       onRefreshMeta();
+      syncCatalog(false);
     } catch (e: any) {
       alert(e.message);
     } finally {
@@ -253,19 +311,39 @@ export default function WarehouseTab({ meta, onRefreshMeta }: Props) {
       <Card>
         <CardContent className="p-3">
           {mode === 'search' && (
-            <div className="flex items-center gap-2">
-              <Input
-                placeholder="Mahsulot nomi, shtrix-kod yoki PLU..."
-                value={query}
-                onChange={(e) => setQuery(e.target.value)}
-                onKeyDown={(e) => e.key === 'Enter' && runSearch()}
-              />
-              <Button variant="outline" size="icon" onClick={() => setScanFor('search')} title="Shtrix-kod skaneri">
-                <Camera className="h-4 w-4" />
-              </Button>
-              <Button size="icon" onClick={() => runSearch()} disabled={loading}>
-                <Search className="h-4 w-4" />
-              </Button>
+            <div className="flex flex-col gap-2">
+              <div className="flex items-center gap-2">
+                <Input
+                  placeholder="Mahsulot nomi, shtrix-kod yoki PLU..."
+                  value={query}
+                  onChange={(e) => setQuery(e.target.value)}
+                  onKeyDown={(e) => e.key === 'Enter' && runSearch(undefined, true)}
+                />
+                <Button variant="outline" size="icon" onClick={() => setScanFor('search')} title="Shtrix-kod skaneri">
+                  <Camera className="h-4 w-4" />
+                </Button>
+                <Button size="icon" onClick={() => runSearch(undefined, true)} disabled={loading}>
+                  <Search className="h-4 w-4" />
+                </Button>
+              </div>
+              <div className="flex items-center justify-between text-[11px] text-zinc-500 dark:text-zinc-400 px-0.5">
+                <span>
+                  {catStatus.syncing
+                    ? `Katalog yuklanmoqda${catStatus.count ? ` (${fmt(catStatus.count)} ta)` : '...'}`
+                    : catStatus.ready
+                    ? `Tezkor kesh: ${fmt(catStatus.count)} ta mahsulot`
+                    : 'Tezkor kesh kutilmoqda...'}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => syncCatalog(true)}
+                  disabled={catStatus.syncing}
+                  className="inline-flex items-center gap-1 hover:text-zinc-900 dark:hover:text-zinc-100 cursor-pointer disabled:opacity-50"
+                >
+                  <RefreshCw className={`h-3 w-3 ${catStatus.syncing ? 'animate-spin' : ''}`} />
+                  <span>Yangilash</span>
+                </button>
+              </div>
             </div>
           )}
 

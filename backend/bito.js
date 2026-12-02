@@ -191,6 +191,23 @@ let allPricesMap = new Map(); // pid -> { cost, sell }
 let allPricesTs = 0;
 let allPricesComplete = false;
 let allPricesFetchPromise = null;
+let catalogVersion = 1;
+
+export function getCatalogVersion() {
+  return String(catalogVersion);
+}
+
+export function getPricesQuick(productId) {
+  return allPricesMap.get(productId) || { cost: 0, sell: 0 };
+}
+
+export function getCachedProductById(productId) {
+  return productsById.get(productId) || null;
+}
+
+function bumpCatalogVersion() {
+  catalogVersion++;
+}
 
 function indexProduct(it) {
   if (!it) return;
@@ -234,6 +251,7 @@ export function upsertCachedProduct(prod) {
     else productsCache.unshift(prod);
   }
   productDetailsCache.delete(pid);
+  bumpCatalogVersion();
 }
 
 export function removeCachedProduct(productId) {
@@ -249,6 +267,7 @@ export function removeCachedProduct(productId) {
   }
   productDetailsCache.delete(productId);
   allPricesMap.delete(productId);
+  bumpCatalogVersion();
 }
 
 export function invalidateProductsCache(hard = false) {
@@ -389,6 +408,7 @@ async function refreshAllPrices() {
       allPricesMap = nextMap;
       allPricesComplete = total <= maxPages * 200;
       allPricesTs = Date.now();
+      bumpCatalogVersion();
       return allPricesMap;
     } catch {
       return allPricesMap;
@@ -503,6 +523,7 @@ async function fetchAllProductsFresh() {
       rebuildProductIndexes(all);
       productsCache = all;
       productsCacheTs = Date.now();
+      bumpCatalogVersion();
       return all;
     } finally {
       productsFetchPromise = null;
@@ -1020,6 +1041,7 @@ export async function createPurchase({ items, supplierId = '', note = '0709 mbt'
       }
     }
   }
+  if (items.length) bumpCatalogVersion();
   invalidateProductsCache(false);
   return res;
 }

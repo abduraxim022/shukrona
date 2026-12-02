@@ -2,6 +2,7 @@ import { useRef, useState } from 'react';
 import { AlertTriangle, Bot, Check, CheckCheck, Loader2, Send, SkipForward, X } from 'lucide-react';
 import { apiFetch, fmt } from '../api';
 import type { ChatAddDraft, ChatConfirm, ChatMessage, MetaData, Product, SalesReport } from '../api';
+import { syncCatalog } from '../catalog';
 import { Badge } from './ui/badge';
 import { Button } from './ui/button';
 import { Input } from './ui/input';
@@ -91,6 +92,7 @@ export default function ChatbotTab({ meta }: Props) {
           };
         })
       );
+      if (approve) syncCatalog(false);
     } catch (e: any) {
       alert(e.message);
     } finally {
@@ -150,6 +152,7 @@ export default function ChatbotTab({ meta }: Props) {
         body: JSON.stringify({ direct_add: draft }),
       });
       updateDraft(msgIdx, draftIdx, { resolved: res.reply });
+      syncCatalog(false);
     } catch (e: any) {
       alert(e.message);
     } finally {
