@@ -10,9 +10,18 @@ export const BUILD_COMMIT = typeof __APP_COMMIT__ === 'string' && __APP_COMMIT__
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    id: '2026-12-03-2250',
+    version: 'v1.26',
+    commit: BUILD_COMMIT,
+    datetime: '2026-12-03 22:50',
+    items: [
+      'Ilova nomi «Shukrona Premium», yuqori sarlavha ostidagi matn esa «Abduraxim» qilib yangilandi',
+    ],
+  },
+  {
     id: '2026-12-03-2240',
     version: 'v1.25',
-    commit: BUILD_COMMIT,
+    commit: 'ff5dbba',
     datetime: '2026-12-03 22:40',
     items: [
       'Ombor qidiruv maydonidagi ortiqcha qidirish (lupacha) tugmasi olib tashlandi — yozish bilan avtomatik qidiradi',

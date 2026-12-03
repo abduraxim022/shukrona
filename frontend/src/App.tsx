@@ -164,7 +164,7 @@ export default function App() {
                 <div className="h-10 w-10 rounded-xl bg-zinc-900 text-white dark:bg-zinc-100 dark:text-zinc-900 grid place-items-center">
                   <Lock className="h-5 w-5" />
                 </div>
-                <h1 className="text-lg font-semibold tracking-tight">Shukrona Taminot</h1>
+                <h1 className="text-lg font-semibold tracking-tight">Shukrona Premium</h1>
                 <p className="text-xs text-zinc-500 dark:text-zinc-400">Kirish uchun PIN kodni kiriting</p>
               </div>
               <Input
@@ -320,9 +320,9 @@ export default function App() {
               <Store className="h-4 w-4" />
             </div>
             <div className="min-w-0">
-              <div className="text-sm font-semibold leading-tight truncate">Shukrona Taminot</div>
+              <div className="text-sm font-semibold leading-tight truncate">Shukrona Premium</div>
               <div className="text-[11px] text-zinc-500 dark:text-zinc-400 truncate">
-                {meta?.warehouse_name || 'Shukrona Premium'}
+                Abduraxim
               </div>
             </div>
           </div>
