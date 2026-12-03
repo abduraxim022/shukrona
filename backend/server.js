@@ -407,6 +407,9 @@ app.post('/api/products/update', requireAuth, async (req, res) => {
       stockResult = await bito.adjustProductStock(b.product_id, Number(b.new_stock), b.stock_note || 'Qoldiq tuzatish');
     }
     const updated_products = await buildUpdatedProducts([b.product_id]);
+    if (stockResult && updated_products[0]) {
+      updated_products[0].stock = stockResult.newStock;
+    }
     res.json({
       ok: true,
       plu_saved: out.pluSaved,
@@ -1373,6 +1376,7 @@ app.post('/api/chat/confirm', requireAuth, async (req, res) => {
     if (p.action === 'adjust_stock') {
       const out = await bito.adjustProductStock(p.id, p.targetStock, 'AI Chat qoldiq tuzatish');
       const updated_products = await buildUpdatedProducts([p.id]);
+      if (updated_products[0]) updated_products[0].stock = out.newStock;
       return res.json({
         ok: true,
         reply: `${p.name} qoldig'i yangilandi: ${out.oldStock} -> ${out.newStock} ${p.unit}`,

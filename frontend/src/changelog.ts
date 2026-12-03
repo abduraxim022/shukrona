@@ -10,9 +10,18 @@ export const BUILD_COMMIT = typeof __APP_COMMIT__ === 'string' && __APP_COMMIT__
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    id: '2026-12-03-2238',
+    version: 'v1.24',
+    commit: BUILD_COMMIT,
+    datetime: '2026-12-03 22:38',
+    items: [
+      'Qoldiqni tahrirlaganda Bito.uz ga write-off yuborilgach ilova ekranida ham yangi qoldiq soni darhol saqlanib qolishi tuzatildi (bir nechta omborlar o\'rtasida aqlli taqsimlash bilan)',
+    ],
+  },
+  {
     id: '2026-12-03-2222',
     version: 'v1.23',
-    commit: BUILD_COMMIT,
+    commit: 'be44be3',
     datetime: '2026-12-03 22:22',
     items: [
       'AI Chatga Ovozli buyruq (mikrofon) qo\'shildi — o\'zbekcha nutqni eshitib matnga o\'giradi va buyruqni bajaradi',

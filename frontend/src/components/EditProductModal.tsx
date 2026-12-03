@@ -98,23 +98,30 @@ export default function EditProductModal({ product, meta, onClose, onSaved }: Pr
           ...(stockChanged ? { new_stock: parsedStock } : {}),
         }),
       });
-      const updatedProd: Product = res.updated_products?.[0] || {
-        ...liveProduct,
-        name: edName.trim(),
-        plu: res.plu_saved ? edPlu.trim() : liveProduct.plu,
-        barcode: edBarcode.trim(),
-        barcodes: edBarcode.trim() ? [edBarcode.trim()] : [],
-        category_id: edCat,
-        category_name: meta.categories.find((c) => c.id === edCat)?.name || liveProduct.category_name,
-        cost: costChanged ? (res.cost ?? (parseFloat(edCost) || 0)) : liveProduct.cost,
-        sell: sellChanged ? (res.sell ?? (parseFloat(edSell) || 0)) : liveProduct.sell,
-        stock: stockChanged ? parsedStock : liveProduct.stock,
-      };
+      const rawUpdated = res.updated_products?.[0];
+      const updatedProd: Product = rawUpdated
+        ? {
+            ...rawUpdated,
+            ...(stockChanged ? { stock: parsedStock } : {}),
+          }
+        : {
+            ...liveProduct,
+            name: edName.trim(),
+            plu: res.plu_saved ? edPlu.trim() : liveProduct.plu,
+            barcode: edBarcode.trim(),
+            barcodes: edBarcode.trim() ? [edBarcode.trim()] : [],
+            category_id: edCat,
+            category_name: meta.categories.find((c) => c.id === edCat)?.name || liveProduct.category_name,
+            cost: costChanged ? (res.cost ?? (parseFloat(edCost) || 0)) : liveProduct.cost,
+            sell: sellChanged ? (res.sell ?? (parseFloat(edSell) || 0)) : liveProduct.sell,
+            stock: stockChanged ? parsedStock : liveProduct.stock,
+          };
       patchCatalogProduct(updatedProd, res.catalog_version);
+      const stockToast = stockChanged ? ` • Qoldiq: ${updatedProd.stock} ${updatedProd.unit}` : '';
       if (!res.plu_saved) {
-        toast.info("Saqlandi (PLU dan tashqari)", "Bito API mavjud mahsulot PLU sini yangilashga ruxsat bermadi.");
+        toast.info("Saqlandi (PLU dan tashqari)", `${updatedProd.name}${stockToast}`);
       } else {
-        toast.success('Saqlandi', updatedProd.name);
+        toast.success('Saqlandi', `${updatedProd.name}${stockToast}`);
       }
       onSaved(updatedProd, res.catalog_version);
       onClose();
@@ -207,6 +214,11 @@ export default function EditProductModal({ product, meta, onClose, onSaved }: Pr
               />
             </div>
           </div>
+          {liveProduct.breakdown && liveProduct.breakdown.includes(',') && (
+            <div className="text-[11px] text-zinc-500 dark:text-zinc-400 px-0.5">
+              Omborlar: {liveProduct.breakdown}
+            </div>
+          )}
           {stockChanged && (
             <div className="rounded-lg border border-zinc-200 dark:border-zinc-800 bg-zinc-50 dark:bg-zinc-950/70 px-2.5 py-1.5 text-[11px] text-zinc-600 dark:text-zinc-300">
               Ombordagi qoldiq: <b>{liveProduct.stock}</b> → <b>{parsedStock} {liveProduct.unit}</b>{' '}

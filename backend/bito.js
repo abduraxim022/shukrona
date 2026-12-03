@@ -1622,20 +1622,64 @@ export async function adjustProductStock(productId, targetStock, note = 'Qoldiq 
       note: note || 'Qoldiq tuzatish',
     });
   } else {
-    const removeAmt = Math.abs(delta);
+    let remaining = Math.abs(delta);
     const reasonId = await getWriteOffReasonId();
-    await bitoPost('/write-off/create', {
-      organization_id: ORG_ID,
-      source_warehouse_id: WAREHOUSE_ID,
-      currency_id: CURRENCY_ID,
-      write_date: new Date().toISOString(),
-      responsible_id: RESPONSIBLE_ID,
-      reason_id: reasonId,
-      action: 'remove',
-      products: [{ product_id: productId, amount: removeAmt }],
-      note: note || 'Qoldiq tuzatish',
-    });
-    await refreshProductById(productId).catch(() => null);
+    const whMap = cur._warehouses && typeof cur._warehouses === 'object' ? cur._warehouses : {};
+    const whEntries = Object.entries(whMap)
+      .map(([wid, w]) => ({ wid, amt: Number(w?.amount || 0) }))
+      .sort((a, b) => (a.wid === WAREHOUSE_ID ? -1 : b.wid === WAREHOUSE_ID ? 1 : b.amt - a.amt));
+
+    const ops = [];
+    for (const { wid, amt } of whEntries) {
+      if (remaining <= 0) break;
+      if (amt > 0) {
+        const take = Math.min(amt, remaining);
+        ops.push({ wid, amt: Math.round(take * 1000) / 1000 });
+        remaining = Math.round((remaining - take) * 1000) / 1000;
+      }
+    }
+    if (remaining > 0.0001) {
+      const existingMain = ops.find((o) => o.wid === WAREHOUSE_ID);
+      if (existingMain) existingMain.amt = Math.round((existingMain.amt + remaining) * 1000) / 1000;
+      else ops.push({ wid: WAREHOUSE_ID, amt: remaining });
+    }
+
+    const whDeductions = new Map();
+    for (const op of ops) {
+      if (op.amt <= 0) continue;
+      await bitoPost('/write-off/create', {
+        organization_id: ORG_ID,
+        source_warehouse_id: op.wid,
+        currency_id: CURRENCY_ID,
+        write_date: new Date().toISOString(),
+        responsible_id: RESPONSIBLE_ID,
+        reason_id: reasonId,
+        action: 'remove',
+        products: [{ product_id: productId, amount: op.amt }],
+        note: note || 'Qoldiq tuzatish',
+      });
+      whDeductions.set(op.wid, (whDeductions.get(op.wid) || 0) + op.amt);
+    }
+
+    // Apply exact warehouse balances immediately in memory before read-after-write sync
+    if (cur._warehouses && typeof cur._warehouses === 'object') {
+      for (const [wid, ded] of whDeductions.entries()) {
+        if (cur._warehouses[wid]) {
+          cur._warehouses[wid] = {
+            ...cur._warehouses[wid],
+            amount: Math.round((Number(cur._warehouses[wid].amount || 0) - ded) * 1000) / 1000,
+          };
+        }
+      }
+    }
+    upsertCachedProduct(cur);
+    await new Promise((r) => setTimeout(r, 350));
+    const refetched = await bitoGet(`/product/get-by-id/${productId}`).then((x) => x?.data || null).catch(() => null);
+    if (refetched && Math.abs(extractStock(refetched) - targetNum) < 0.01) {
+      upsertCachedProduct(refetched);
+    } else {
+      setTimeout(() => refreshProductById(productId).catch(() => null), 1500);
+    }
     invalidateAnalyticsCache();
   }
 
