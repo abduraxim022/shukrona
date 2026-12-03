@@ -425,6 +425,18 @@ app.post('/api/products/update', requireAuth, async (req, res) => {
   }
 });
 
+async function runCapitalizeBatch(targets, updater, hardRefreshCatalog = false) {
+  let ok = 0, failed = 0;
+  for (let i = 0; i < targets.length; i += 5) {
+    await Promise.all(targets.slice(i, i + 5).map(async (t) => {
+      try { await updater(t); ok++; } catch { failed++; }
+    }));
+  }
+  bito.invalidateProductsCache(hardRefreshCatalog);
+  if (hardRefreshCatalog) bito.invalidateAnalyticsCache();
+  return { ok, failed };
+}
+
 app.post('/api/products/capitalize', requireAuth, async (req, res) => {
   try {
     const b = req.body || {};
@@ -433,23 +445,10 @@ app.post('/api/products/capitalize', requireAuth, async (req, res) => {
     else if (b.supplier_id) prods = await bito.getProductsBySupplier(b.supplier_id, 1000);
     else prods = await bito.getAllProductsCached(true);
 
-    const targets = [];
-    for (const p of prods) {
-      const pid = p._id || p.id;
-      const raw = (p.name || '').trim();
-      if (pid && raw && /^[a-zа-яўқғҳ]/.test(raw)) {
-        targets.push({ id: pid, old: raw, new: raw[0].toUpperCase() + raw.slice(1) });
-      }
-    }
+    const targets = bito.findCapitalizeTargets(prods);
     if (b.dry_run) return res.json({ count: targets.length, preview: targets.slice(0, 15) });
 
-    let ok = 0, failed = 0;
-    for (let i = 0; i < targets.length; i += 5) {
-      await Promise.all(targets.slice(i, i + 5).map(async (t) => {
-        try { await bito.updateProduct(t.id, { newName: t.new }); ok++; } catch { failed++; }
-      }));
-    }
-    bito.invalidateProductsCache();
+    const { ok, failed } = await runCapitalizeBatch(targets, (t) => bito.updateProduct(t.id, { newName: t.new }));
     res.json({ ok: true, updated: ok, failed });
   } catch (e) {
     res.status(500).json({ detail: e.message });
@@ -468,6 +467,23 @@ app.post('/api/suppliers/create', requireAuth, async (req, res) => {
 app.post('/api/categories/create', requireAuth, async (req, res) => {
   try {
     res.json({ ok: true, data: await bito.createCategory(req.body.name) });
+  } catch (e) {
+    res.status(500).json({ detail: e.message });
+  }
+});
+
+app.post('/api/categories/capitalize', requireAuth, async (req, res) => {
+  try {
+    const b = req.body || {};
+    let cats = await bito.getCategories(true);
+    if (b.category_id) {
+      cats = cats.filter((c) => (c._id || c.id) === b.category_id);
+    }
+    const targets = bito.findCapitalizeTargets(cats);
+    if (b.dry_run) return res.json({ count: targets.length, preview: targets.slice(0, 20) });
+
+    const { ok, failed } = await runCapitalizeBatch(targets, (t) => bito.updateCategoryName(t.id, t.new), true);
+    res.json({ ok: true, updated: ok, failed });
   } catch (e) {
     res.status(500).json({ detail: e.message });
   }
@@ -1037,6 +1053,14 @@ async function handleSingleChatAction(intent, { text, reqBody, whNames, catMap, 
     return { reply: 'Tasdiqlang:', confirm: { id: cid, title: "Taminotchini o'zgartirish", details: `${sup.name} -> ${newName}` } };
   }
 
+  if (action === 'rename_category') {
+    const cat = bito.matchCategory(intent.category_query || '', await bito.getCategories(true));
+    const newName = bito.toLatin(intent.new_name || '');
+    if (!cat || !newName) return { reply: 'Kategoriya yoki yangi nom topilmadi.' };
+    pendingChat.set(cid, { action: 'rename_category', id: cat._id || cat.id, newName });
+    return { reply: 'Tasdiqlang:', confirm: { id: cid, title: "Kategoriyani o'zgartirish", details: `${cat.name} -> ${newName}` } };
+  }
+
   if (action === 'update_price') {
     const pq = (intent.product_query || '').trim();
     const found = pq ? await bito.findByName(pq) : (reqBody?.last_product ? await bito.findByName(reqBody.last_product.name) : null);
@@ -1076,12 +1100,31 @@ async function handleSingleChatAction(intent, { text, reqBody, whNames, catMap, 
     } else {
       prods = await bito.getAllProductsCached(true);
     }
-    const targets = prods
-      .filter((p) => (p.name || '').trim() && /^[a-zа-яўқғҳ]/.test((p.name || '').trim()))
-      .map((p) => ({ id: p._id || p.id, new: p.name.trim()[0].toUpperCase() + p.name.trim().slice(1) }));
+    const targets = bito.findCapitalizeTargets(prods);
     if (!targets.length) return { reply: "Barcha mahsulotlarning bosh harfi allaqachon katta harfda." };
     pendingChat.set(cid, { action: 'capitalize_products', targets });
-    return { reply: 'Tasdiqlang:', confirm: { id: cid, title: 'Bosh harfni katta qilish', details: `${targets.length} ta mahsulot (${targets[0].new}...)` } };
+    return { reply: 'Tasdiqlang:', confirm: { id: cid, title: 'Tovarlar bosh harfini katta qilish', details: `${targets.length} ta mahsulot (${targets[0].new}...)` } };
+  }
+
+  if (action === 'capitalize_categories') {
+    let cats = await bito.getCategories(true);
+    if ((intent.category_query || '').trim()) {
+      const cat = bito.matchCategory(intent.category_query, cats);
+      if (!cat) return { reply: `"${intent.category_query}" kategoriyasi topilmadi.` };
+      cats = [cat];
+    }
+    const targets = bito.findCapitalizeTargets(cats);
+    if (!targets.length) return { reply: "Barcha kategoriyalarning bosh harfi allaqachon katta harfda." };
+    pendingChat.set(cid, { action: 'capitalize_categories', targets });
+    const sample = targets.slice(0, 5).map((t) => `${t.old} -> ${t.new}`).join('\n');
+    return {
+      reply: 'Tasdiqlang:',
+      confirm: {
+        id: cid,
+        title: 'Kategoriyalar bosh harfini katta qilish',
+        details: `${targets.length} ta kategoriya:\n${sample}`,
+      },
+    };
   }
 
   if (action === 'adjust_stock') {
@@ -1357,6 +1400,10 @@ app.post('/api/chat/confirm', requireAuth, async (req, res) => {
       await bito.updateSupplierName(p.id, p.newName);
       return res.json({ ok: true, reply: `Taminotchi nomi o'zgartirildi: ${p.newName}`, meta_updated: true });
     }
+    if (p.action === 'rename_category') {
+      await bito.updateCategoryName(p.id, p.newName);
+      return res.json({ ok: true, reply: `Kategoriya nomi o'zgartirildi: ${p.newName}`, meta_updated: true, catalog_version: bito.getCatalogVersion() });
+    }
     if (p.action === 'update_price') {
       await bito.updateProduct(p.id, { newCost: p.newCost, newSell: p.newSell });
       const updated_products = await buildUpdatedProducts([p.id]);
@@ -1367,11 +1414,12 @@ app.post('/api/chat/confirm', requireAuth, async (req, res) => {
       return res.json({ ok: true, reply: `${p.name} o'chirildi.`, deleted_id: p.id, catalog_version: bito.getCatalogVersion() });
     }
     if (p.action === 'capitalize_products') {
-      for (let i = 0; i < p.targets.length; i += 5) {
-        await Promise.all(p.targets.slice(i, i + 5).map((t) => bito.updateProduct(t.id, { newName: t.new })));
-      }
-      bito.invalidateProductsCache();
-      return res.json({ ok: true, reply: `${p.targets.length} ta mahsulotning bosh harfi katta harfga o'zgartirildi.` });
+      const { ok, failed } = await runCapitalizeBatch(p.targets, (t) => bito.updateProduct(t.id, { newName: t.new }));
+      return res.json({ ok: true, reply: `${ok} ta mahsulotning bosh harfi katta harfga o'zgartirildi${failed ? ` (${failed} ta xato)` : ''}.`, catalog_version: bito.getCatalogVersion() });
+    }
+    if (p.action === 'capitalize_categories') {
+      const { ok, failed } = await runCapitalizeBatch(p.targets, (t) => bito.updateCategoryName(t.id, t.new), true);
+      return res.json({ ok: true, reply: `${ok} ta kategoriyaning bosh harfi katta harfga o'zgartirildi${failed ? ` (${failed} ta xato)` : ''}.`, meta_updated: true, catalog_version: bito.getCatalogVersion() });
     }
     if (p.action === 'adjust_stock') {
       const out = await bito.adjustProductStock(p.id, p.targetStock, 'AI Chat qoldiq tuzatish');

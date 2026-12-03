@@ -178,37 +178,55 @@ export default function WarehouseTab({ meta, onRefreshMeta }: Props) {
     }
   }
 
-  async function capitalizeScope() {
+  async function runCapitalize(
+    endpoint: string,
+    body: Record<string, unknown>,
+    noun: string,
+    afterDone?: () => Promise<void> | void
+  ) {
     setLoading(true);
     try {
-      const body = {
-        category_id: mode === 'category' && selectedCat ? selectedCat : null,
-        supplier_id: mode === 'supplier' && selectedSup ? selectedSup : null,
-        dry_run: true,
-      };
-      const prev = await apiFetch<{ count: number; preview: { old: string; new: string }[] }>('/api/products/capitalize', {
+      const prev = await apiFetch<{ count: number; preview: { old: string; new: string }[] }>(endpoint, {
         method: 'POST',
-        body: JSON.stringify(body),
+        body: JSON.stringify({ ...body, dry_run: true }),
       });
       if (prev.count === 0) {
-        toast.info("O'zgarish yo'q", 'Barcha mahsulotlarning bosh harfi allaqachon katta harfda.');
+        toast.info("O'zgarish yo'q", `Barcha ${noun}larning bosh harfi allaqachon katta harfda.`);
         return;
       }
-      const sample = prev.preview.slice(0, 5).map((x) => `${x.old} -> ${x.new}`).join('\n');
-      if (!confirm(`${prev.count} ta mahsulotning bosh harfi katta harfga o'zgartirilsinmi?\n\n${sample}`)) return;
-      const done = await apiFetch<{ updated: number }>('/api/products/capitalize', {
+      const sample = prev.preview.slice(0, 6).map((x) => `${x.old} -> ${x.new}`).join('\n');
+      if (!confirm(`${prev.count} ta ${noun}ning bosh harfi katta harfga o'zgartirilsinmi?\n\n${sample}`)) return;
+      const done = await apiFetch<{ updated: number }>(endpoint, {
         method: 'POST',
         body: JSON.stringify({ ...body, dry_run: false }),
       });
-      toast.success('Yangilandi', `${done.updated} ta mahsulot bosh harfi katta qilindi.`);
-      if (mode === 'category' && selectedCat) loadByCategory(selectedCat);
-      else if (mode === 'supplier' && selectedSup) loadBySupplier(selectedSup);
-      else if (query.trim()) runSearch();
+      toast.success('Yangilandi', `${done.updated} ta ${noun} bosh harfi katta qilindi.`);
+      await afterDone?.();
     } catch (e: any) {
       toast.error('Xato yuz berdi', e.message);
     } finally {
       setLoading(false);
     }
+  }
+
+  function capitalizeScope() {
+    const body = {
+      category_id: mode === 'category' && selectedCat ? selectedCat : null,
+      supplier_id: mode === 'supplier' && selectedSup ? selectedSup : null,
+    };
+    return runCapitalize('/api/products/capitalize', body, 'mahsulot', () => {
+      if (mode === 'category' && selectedCat) loadByCategory(selectedCat);
+      else if (mode === 'supplier' && selectedSup) loadBySupplier(selectedSup);
+      else if (query.trim()) runSearch();
+    });
+  }
+
+  function capitalizeCategoriesScope() {
+    return runCapitalize('/api/categories/capitalize', {}, 'kategoriya', async () => {
+      onRefreshMeta();
+      syncCatalog(true).catch(() => {});
+      if (mode === 'category' && selectedCat) loadByCategory(selectedCat);
+    });
   }
 
   const tabs: { id: FilterMode; label: string; icon: typeof Search }[] = [
@@ -318,7 +336,11 @@ export default function WarehouseTab({ meta, onRefreshMeta }: Props) {
               </Button>
               <Button variant="outline" size="sm" onClick={capitalizeScope} disabled={loading}>
                 <Sparkles className="h-3.5 w-3.5" />
-                <span>Bosh harfni katta qilish</span>
+                <span>Tovarlar bosh harfi</span>
+              </Button>
+              <Button variant="outline" size="sm" onClick={capitalizeCategoriesScope} disabled={loading}>
+                <Folder className="h-3.5 w-3.5" />
+                <span>Kategoriyalar bosh harfi</span>
               </Button>
             </div>
           )}
@@ -335,7 +357,7 @@ export default function WarehouseTab({ meta, onRefreshMeta }: Props) {
               />
               <Button variant="outline" size="sm" onClick={capitalizeScope} disabled={loading}>
                 <Sparkles className="h-3.5 w-3.5" />
-                <span>Bosh harfni katta qilish</span>
+                <span>Tovarlar bosh harfi</span>
               </Button>
             </div>
           )}

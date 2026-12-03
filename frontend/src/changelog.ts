@@ -10,9 +10,18 @@ export const BUILD_COMMIT = typeof __APP_COMMIT__ === 'string' && __APP_COMMIT__
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    id: '2026-12-03-2300',
+    version: 'v1.28',
+    commit: BUILD_COMMIT,
+    datetime: '2026-12-03 23:00',
+    items: [
+      'Omborda va AI Chatda kategoriyalarning o\'zini ham bosh harfini katta harfga o\'tkazish qo\'shildi (yangi kategoriyalar ham avtomatik katta bosh harf bilan yaratiladi)',
+    ],
+  },
+  {
     id: '2026-12-03-2256',
     version: 'v1.27',
-    commit: BUILD_COMMIT,
+    commit: '3e9b1b5',
     datetime: '2026-12-03 22:56',
     items: [
       'Kategoriya, ta\'minotchi va yaqin tovar tavsiya tugmachalari oval o\'rniga chiroyli to\'rtburchak shaklga keltirildi',

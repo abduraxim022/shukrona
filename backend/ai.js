@@ -130,12 +130,14 @@ Amal turlari:
 9) Shtrix-kodni o'zgartirish ("shuning shtrix kodini 47800... qil"): {"action": "update_barcode", "product_query": "...", "new_barcode": "..."}
 10) Barcha PLU larni tekshirib bo'sh PLU topib tavsiya qilish va biriktirish ("olma ga plu qoyib ber", "shunga bosh plu tavsiya qil", "avakadoga 300 400 orasida bosh plu qoy"): {"action": "assign_free_plu", "product_query": "...", "min_plu": null, "max_plu": null}
 11) Taminotchi nomini o'zgartirish: {"action": "rename_supplier", "supplier_query": "...", "new_name": "..."}
+11b) Kategoriya nomini o'zgartirish: {"action": "rename_category", "category_query": "...", "new_name": "..."}
 12) Kategoriya bo'yicha filtrlash: {"action": "filter_category", "query": "..."}
 13) Taminotchi bo'yicha filtrlash: {"action": "filter_supplier", "query": "..."}
 14) Yangi taminotchi yaratish: {"action": "create_supplier", "name": "...", "phone": ""}
 15) Yangi kategoriya yaratish: {"action": "create_category", "name": "..."}
 16) Mahsulotni kategoriyaga o'tkazish: {"action": "move_category", "product_query": "...", "category_name": "..."}
-17) Bosh harfni katta qilish: {"action": "capitalize_products", "category_query": "", "supplier_query": ""}
+17) Mahsulotlarning bosh harfini katta qilish: {"action": "capitalize_products", "category_query": "", "supplier_query": ""}
+17b) Kategoriyalarning o'zini bosh harfini katta qilish ("kategoriyalarni bosh harfini katta qil"): {"action": "capitalize_categories", "category_query": ""}
 18) Mahsulot narxini o'zgartirish ("ca bruni narxini 8999 qil", "non sotish narxini 5000 qil", "baranki kelish narxini 12000 sotish 15000 qil"): {"action": "update_price", "product_query": "...", "purchase_price": null, "selling_price": null}
     (Eslatma: agar faqat "narxini ... qil" deyilsa va "kelish" deyilmasa -> selling_price ga yozing, purchase_price ni null qoldiring!)
 19) Mahsulotni o'chirish ("non mahsulotini ochir", "shuni delete qil"): {"action": "delete_product", "product_query": "..."}

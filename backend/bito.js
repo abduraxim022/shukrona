@@ -33,6 +33,18 @@ function capitalizeFirst(text) {
   return s ? s[0].toUpperCase() + s.slice(1) : '';
 }
 
+export function findCapitalizeTargets(list) {
+  const targets = [];
+  for (const item of list || []) {
+    const id = item._id || item.id;
+    const raw = (item.name || '').trim();
+    if (id && raw && /^[a-zа-яўқғҳ]/.test(raw)) {
+      targets.push({ id, old: raw, new: raw[0].toUpperCase() + raw.slice(1) });
+    }
+  }
+  return targets;
+}
+
 export function normSearch(text) {
   if (!text) return '';
   let s = toLatin(text).toLowerCase();
@@ -1063,9 +1075,28 @@ export async function updateSupplierName(supplierId, newName) {
 }
 
 export async function createCategory(name) {
-  const res = (await bitoPost('/category/create', { name: toLatin(name), organization_ids: [ORG_ID] })).data || {};
+  const res = (await bitoPost('/category/create', { name: capitalizeFirst(name), organization_ids: [ORG_ID] })).data || {};
   categoriesCache = [];
   categoriesCacheTs = 0;
+  return res;
+}
+
+export async function updateCategoryName(categoryId, newName) {
+  const cur = (await bitoGet(`/category/get-by-id/${categoryId}`)).data || {};
+  const payload = {
+    _id: cur._id || categoryId,
+    name: toLatin(newName),
+    type: cur.type || 'product',
+    is_available_for_sale: cur.is_available_for_sale !== undefined ? cur.is_available_for_sale : true,
+    organization_ids: Array.isArray(cur.organization_ids) && cur.organization_ids.length ? cur.organization_ids : [ORG_ID],
+  };
+  if (cur.parent_id) payload.parent_id = cur.parent_id;
+  if (cur.image) payload.image = cur.image;
+  const res = (await bitoPut('/category/update', payload)).data || {};
+  categoriesCache = [];
+  categoriesCacheTs = 0;
+  invalidateProductsCache();
+  bumpCatalogVersion();
   return res;
 }
 
