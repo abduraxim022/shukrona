@@ -796,9 +796,22 @@ export async function findPluProducts({ query = '', limit = 60, latest = false, 
   return all.filter((it) => normSearch(it.name || '').includes(qn) || extractPlu(it).includes(q)).slice(0, limit);
 }
 
+// Bito Open API omits custom_fields for a few products edited via back-api UI (_custom_fields).
+// Keep these verified Bito ERP PLUs seeded so they are never falsely treated as free.
+const KNOWN_BITO_HIDDEN_PLUS = {
+  25: 'Sirniy palochka',
+  33: 'Rizo Rizq',
+  105: 'Bruni Mini Keks 40Gr',
+  393: 'Bito ERP (PLU 393)',
+  396: 'Bito ERP (PLU 396)',
+  397: 'Deya vafli kg',
+  398: 'Pomidor arzon',
+  800: 'Tvarogli',
+};
+
 export function collectUsedPlus(allProducts) {
-  const usedMap = new Map();
-  let maxUsed = 0;
+  const usedMap = new Map(Object.entries(KNOWN_BITO_HIDDEN_PLUS).map(([k, v]) => [Number(k), v]));
+  let maxUsed = 800;
   for (const p of allProducts || []) {
     const pl = extractPlu(p);
     if (/^\d+$/.test(pl)) {
@@ -813,10 +826,22 @@ export function collectUsedPlus(allProducts) {
 export function findFreePluNumbers(
   usedMap,
   maxUsed,
-  { count = 5, minPlu = 1, maxPlu = null, extraExcluded = null } = {}
+  { count = 5, minPlu = null, maxPlu = null, extraExcluded = null } = {}
 ) {
-  const lo = Math.min(minPlu, maxPlu ?? minPlu);
-  const hi = maxPlu !== null ? Math.max(minPlu, maxPlu) : Math.max(lo + 5000, maxUsed + count + 50);
+  let lo = 1;
+  if (minPlu !== null && minPlu !== undefined) {
+    lo = Math.min(minPlu, maxPlu ?? minPlu);
+  } else {
+    // Advance past the dense main PLU block (ignoring detached high outliers like 800/801)
+    const sorted = [...usedMap.keys()].filter((n) => n > 0).sort((a, b) => a - b);
+    let tail = 0;
+    for (const n of sorted) {
+      if (n - tail <= 50) tail = n;
+      else break;
+    }
+    lo = tail + 1;
+  }
+  const hi = maxPlu !== null && maxPlu !== undefined ? Math.max(lo, maxPlu) : Math.max(lo + count + 100, maxUsed + count + 50);
   const free = [];
   for (let n = lo; n <= hi; n++) {
     if (!usedMap.has(n) && !(extraExcluded && extraExcluded.has(n))) {

@@ -460,6 +460,17 @@ export function searchCatalogLocal(query: string, limit = 30): Product[] {
   return scored.slice(0, limit).map((x) => x.p);
 }
 
+const KNOWN_BITO_HIDDEN_PLUS: Record<number, string> = {
+  25: 'Sirniy palochka',
+  33: 'Rizo Rizq',
+  105: 'Bruni Mini Keks 40Gr',
+  393: 'Bito ERP (PLU 393)',
+  396: 'Bito ERP (PLU 396)',
+  397: 'Deya vafli kg',
+  398: 'Pomidor arzon',
+  800: 'Tvarogli',
+};
+
 export function findCatalogPluLocal(plu: string, excludeProductId = ''): Product | null {
   const clean = String(plu || '').trim();
   if (!clean) return null;
@@ -470,9 +481,19 @@ export function findCatalogPluLocal(plu: string, excludeProductId = ''): Product
   return null;
 }
 
+export function findUsedPluNameLocal(plu: string, excludeProductId = ''): string | null {
+  const found = findCatalogPluLocal(plu, excludeProductId);
+  if (found) return found.name;
+  const clean = String(plu || '').trim();
+  if (/^\d+$/.test(clean) && KNOWN_BITO_HIDDEN_PLUS[Number(clean)]) {
+    return KNOWN_BITO_HIDDEN_PLUS[Number(clean)];
+  }
+  return null;
+}
+
 export function getFreePlusLocal(count = 5, extraUsed: string[] = [], excludeProductId = ''): string[] {
-  const used = new Set<number>();
-  let maxUsed = 0;
+  const used = new Set<number>(Object.keys(KNOWN_BITO_HIDDEN_PLUS).map(Number));
+  let maxUsed = 800;
   for (const item of catalogItems) {
     if (excludeProductId && item.p.id === excludeProductId) continue;
     const pl = (item.p.plu || '').trim();
@@ -482,17 +503,20 @@ export function getFreePlusLocal(count = 5, extraUsed: string[] = [], excludePro
       if (n > maxUsed) maxUsed = n;
     }
   }
+  const extraSet = new Set<number>();
   for (const raw of extraUsed) {
     const s = String(raw || '').trim();
-    if (/^\d+$/.test(s)) {
-      const n = Number(s);
-      used.add(n);
-      if (n > maxUsed) maxUsed = n;
-    }
+    if (/^\d+$/.test(s)) extraSet.add(Number(s));
+  }
+  const sorted = [...used].filter((n) => n > 0).sort((a, b) => a - b);
+  let tail = 0;
+  for (const n of sorted) {
+    if (n - tail <= 50) tail = n;
+    else break;
   }
   const free: string[] = [];
-  for (let n = 1; n <= Math.max(5000, maxUsed + count + 50); n++) {
-    if (!used.has(n)) {
+  for (let n = tail + 1; n <= Math.max(tail + count + 100, maxUsed + count + 50); n++) {
+    if (!used.has(n) && !extraSet.has(n)) {
       free.push(String(n));
       if (free.length >= count) break;
     }

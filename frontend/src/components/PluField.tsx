@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { RefreshCw, Sparkles } from 'lucide-react';
 import { apiFetch } from '../api';
 import {
-  findCatalogPluLocal,
+  findUsedPluNameLocal,
   getFreePlusLocal,
   isCatalogReady,
   syncCatalog,
@@ -75,7 +75,7 @@ export default function PluField({
 
   const suggestions = useMemo(() => {
     const base = serverFree !== null ? serverFree : localFree;
-    const cleaned = base.filter((n) => !extraSet.has(n) && !findCatalogPluLocal(n, excludeProductId));
+    const cleaned = base.filter((n) => !extraSet.has(n) && !findUsedPluNameLocal(n, excludeProductId));
     if (cleaned.length >= 5 || !localFree.length) return cleaned.slice(0, 5);
     const out = [...cleaned];
     for (const cand of localFree) {
@@ -85,8 +85,8 @@ export default function PluField({
     return out;
   }, [serverFree, localFree, extraSet, excludeProductId]);
 
-  const takenProduct = useMemo(
-    () => findCatalogPluLocal(value, excludeProductId),
+  const takenName = useMemo(
+    () => findUsedPluNameLocal(value, excludeProductId),
     [value, excludeProductId, catStatus.version, catStatus.syncedAt]
   );
 
@@ -95,7 +95,7 @@ export default function PluField({
       <label className="text-xs font-medium text-zinc-500 dark:text-zinc-400 mb-1 block">{label}</label>
       <Input
         inputMode="numeric"
-        placeholder={suggestions[0] || 'Masalan: 318'}
+        placeholder={suggestions[0] || 'Masalan: 408'}
         value={value}
         onChange={(e) => onChange(e.target.value)}
       />
@@ -128,9 +128,9 @@ export default function PluField({
           </button>
         </div>
       )}
-      {takenProduct && (
+      {takenName && (
         <p className="mt-1 text-[11px] text-amber-700 dark:text-amber-400">
-          Diqqat: PLU {value.trim()} hozir «{takenProduct.name}» da band.
+          Diqqat: PLU {value.trim()} hozir «{takenName}» da band.
         </p>
       )}
     </div>

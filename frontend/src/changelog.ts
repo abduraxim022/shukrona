@@ -10,9 +10,18 @@ export const BUILD_COMMIT = typeof __APP_COMMIT__ === 'string' && __APP_COMMIT__
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    id: '2026-12-03-2352',
+    version: 'v1.30',
+    commit: BUILD_COMMIT,
+    datetime: '2026-12-03 23:52',
+    items: [
+      'Bo\'sh PLU tavsiyalari Bito API yashirgan eski PLU lar (25, 33, 105...) o\'rniga to\'g\'ridan-to\'g\'ri oxirgi ketma-ket raqamdan keyingi haqiqiy bo\'sh PLU larni (408, 409, 410, 411, 412...) ko\'rsatadigan qilib tuzatildi',
+    ],
+  },
+  {
     id: '2026-12-03-2318',
     version: 'v1.29',
-    commit: BUILD_COMMIT,
+    commit: '1f920d0',
     datetime: '2026-12-03 23:18',
     items: [
       'PLU maydoni endi sukut (default) bo\'yicha va «dona» tanlanganda yashiriladi — faqat «kg» (tarozi) mahsulotda ko\'rinadi',
