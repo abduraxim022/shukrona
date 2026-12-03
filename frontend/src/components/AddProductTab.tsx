@@ -120,6 +120,7 @@ export default function AddProductTab({ meta, onRefreshMeta }: Props) {
   const nameInputRef = useRef<HTMLInputElement>(null);
   const searchSeqRef = useRef(0);
   const prevSearchQRef = useRef(d0.searchQ ?? '');
+  const selectedQueryRef = useRef(d0.selectedExisting ? (d0.searchQ ?? '').trim() : '');
   const supplierBoxRef = useRef<HTMLDivElement>(null);
   const catStatus = useCatalogStatus();
 
@@ -150,6 +151,9 @@ export default function AddProductTab({ meta, onRefreshMeta }: Props) {
   }, [isNew, searchQ, selectedExisting, name, unitId, barcode, plu, categoryId, qty, cost, sell, supplierId]);
 
   function selectProduct(p: Product) {
+    searchSeqRef.current++;
+    selectedQueryRef.current = searchQ.trim();
+    setSearching(false);
     setSelectedExisting(p);
     setCost(p.cost > 0 ? String(p.cost) : '');
     setSell(p.sell > 0 ? String(p.sell) : '');
@@ -240,13 +244,17 @@ export default function AddProductTab({ meta, onRefreshMeta }: Props) {
     prevSearchQRef.current = searchQ;
     if (isNew) return;
     const q = searchQ.trim();
+    if (q !== prevQ) selectedQueryRef.current = '';
     if (!q) {
       searchSeqRef.current++;
       setMatches([]);
       if (prevQ) setSelectedExisting(null);
       return;
     }
-    if (selectedExisting && (normSearch(selectedExisting.name) === normSearch(q) || selectedExisting.barcode === q)) {
+    if (
+      selectedExisting &&
+      (selectedQueryRef.current === q || normSearch(selectedExisting.name) === normSearch(q) || selectedExisting.barcode === q)
+    ) {
       return;
     }
     if (isCatalogReady()) {
@@ -278,7 +286,7 @@ export default function AddProductTab({ meta, onRefreshMeta }: Props) {
     if (q.length < 2) return;
     const t = setTimeout(() => { findExisting(q); }, 160);
     return () => clearTimeout(t);
-  }, [searchQ, isNew, catStatus.version, catStatus.syncedAt]);
+  }, [searchQ, isNew, catStatus.ready]);
 
   useEffect(() => {
     if (!isCatalogReady()) return;
@@ -604,6 +612,7 @@ export default function AddProductTab({ meta, onRefreshMeta }: Props) {
                     <button
                       type="button"
                       onClick={() => {
+                        selectedQueryRef.current = '';
                         setSearchQ('');
                         setMatches([]);
                         setSelectedExisting(null);
@@ -647,7 +656,15 @@ export default function AddProductTab({ meta, onRefreshMeta }: Props) {
                         {selectedExisting.barcode ? ` • ${selectedExisting.barcode}` : ''}
                       </div>
                     </div>
-                    <Button variant="ghost" size="sm" onClick={() => setSelectedExisting(null)}>
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      onClick={() => {
+                        selectedQueryRef.current = '';
+                        setSelectedExisting(null);
+                        if (!matches.length && searchQ.trim()) findExisting(searchQ);
+                      }}
+                    >
                       Almashtirish
                     </Button>
                   </div>

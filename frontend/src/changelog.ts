@@ -10,9 +10,18 @@ export const BUILD_COMMIT = typeof __APP_COMMIT__ === 'string' && __APP_COMMIT__
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    id: '2026-12-03-2202',
+    version: 'v1.22',
+    commit: BUILD_COMMIT,
+    datetime: '2026-12-03 22:02',
+    items: [
+      'Mavjudga qo\'shishda mahsulot tanlangandan keyin yashil karta o\'z-o\'zidan yo\'qolib qolishi xatosi (fon kesh yangilanishi sababli qidiruv qayta ishga tushishi) to\'liq tuzatildi',
+    ],
+  },
+  {
     id: '2026-12-02-2254',
     version: 'v1.21',
-    commit: BUILD_COMMIT,
+    commit: '8c41849',
     datetime: '2026-12-02 22:54',
     items: [
       'Pachka / qutidan donaga bo\'lish hisoblagichi qo\'shildi (Qo\'shish, Nakladnoy va Tahrirlash oynalarida): masalan 57 000 so\'m kelib ichida 50 ta bo\'lsa, 1 dona kelish narxi (1 140 so\'m) va jami dona miqdori avtomatik to\'ldiriladi',
