@@ -29,6 +29,14 @@ interface Props {
   onRefreshMeta?: () => Promise<void> | void;
 }
 
+function suggestionChipClass(active: boolean) {
+  return `rounded-md px-2.5 py-1 text-[11px] font-medium leading-tight border cursor-pointer transition-colors ${
+    active
+      ? 'bg-zinc-900 text-white border-zinc-900 shadow-xs dark:bg-zinc-100 dark:text-zinc-900 dark:border-zinc-100'
+      : 'bg-white dark:bg-zinc-900/90 text-zinc-700 dark:text-zinc-200 border-zinc-200/90 dark:border-zinc-700/90 hover:bg-zinc-100 dark:hover:bg-zinc-800'
+  }`;
+}
+
 interface QueuedProduct {
   is_new: boolean;
   matched_id: string;
@@ -679,7 +687,7 @@ export default function AddProductTab({ meta, onRefreshMeta }: Props) {
                   </div>
 
                   {existingCatSuggestions.length > 0 && (
-                    <div className="flex flex-wrap items-center gap-1 pt-1 border-t border-emerald-200/70 dark:border-emerald-900/50">
+                    <div className="flex flex-wrap items-center gap-1.5 pt-1.5 border-t border-emerald-200/70 dark:border-emerald-900/50">
                       <span className="inline-flex items-center gap-1 text-[11px] text-zinc-500 dark:text-zinc-400 mr-0.5">
                         <Sparkles className="h-3 w-3" /> Kategoriya:
                       </span>
@@ -691,11 +699,7 @@ export default function AddProductTab({ meta, onRefreshMeta }: Props) {
                             type="button"
                             disabled={savingCatId || active}
                             onClick={() => assignCategoryToExisting(c.id, c.name)}
-                            className={`rounded-full px-2 py-0.5 text-[11px] border cursor-pointer transition-colors ${
-                              active
-                                ? 'bg-zinc-900 text-white border-zinc-900 dark:bg-zinc-100 dark:text-zinc-900 dark:border-zinc-100'
-                                : 'bg-white dark:bg-zinc-900 text-zinc-700 dark:text-zinc-300 border-zinc-200 dark:border-zinc-700 hover:bg-zinc-100 dark:hover:bg-zinc-800'
-                            }`}
+                            className={suggestionChipClass(active)}
                           >
                             {c.name}
                           </button>
@@ -705,7 +709,7 @@ export default function AddProductTab({ meta, onRefreshMeta }: Props) {
                   )}
 
                   {supplierCtx.suggested.length > 0 && (
-                    <div className="flex flex-wrap items-center gap-1">
+                    <div className="flex flex-wrap items-center gap-1.5">
                       <span className="inline-flex items-center gap-1 text-[11px] text-zinc-500 dark:text-zinc-400 mr-0.5">
                         <Sparkles className="h-3 w-3" /> Taminotchi:
                       </span>
@@ -716,11 +720,7 @@ export default function AddProductTab({ meta, onRefreshMeta }: Props) {
                             key={s.id}
                             type="button"
                             onClick={() => setSupplierId(s.id)}
-                            className={`rounded-full px-2 py-0.5 text-[11px] border cursor-pointer transition-colors ${
-                              active
-                                ? 'bg-zinc-900 text-white border-zinc-900 dark:bg-zinc-100 dark:text-zinc-900 dark:border-zinc-100'
-                                : 'bg-white dark:bg-zinc-900 text-zinc-700 dark:text-zinc-300 border-zinc-200 dark:border-zinc-700 hover:bg-zinc-100 dark:hover:bg-zinc-800'
-                            }`}
+                            className={suggestionChipClass(active)}
                           >
                             {s.name}
                           </button>
@@ -779,7 +779,7 @@ export default function AddProductTab({ meta, onRefreshMeta }: Props) {
                     searchPlaceholder="Kategoriya qidirish..."
                   />
                   {newCatSuggestions.length > 0 && (
-                    <div className="flex flex-wrap items-center gap-1 mt-1.5">
+                    <div className="flex flex-wrap items-center gap-1.5 mt-1.5">
                       <span className="inline-flex items-center gap-1 text-[11px] text-zinc-500 dark:text-zinc-400">
                         <Sparkles className="h-3 w-3" /> Tavsiya:
                       </span>
@@ -790,11 +790,7 @@ export default function AddProductTab({ meta, onRefreshMeta }: Props) {
                             key={c.id}
                             type="button"
                             onClick={() => setCategoryId(c.id)}
-                            className={`rounded-full px-2 py-0.5 text-[11px] border cursor-pointer transition-colors ${
-                              active
-                                ? 'bg-zinc-900 text-white border-zinc-900 dark:bg-zinc-100 dark:text-zinc-900 dark:border-zinc-100'
-                                : 'bg-zinc-50 dark:bg-zinc-900 text-zinc-700 dark:text-zinc-300 border-zinc-200 dark:border-zinc-700 hover:bg-zinc-100 dark:hover:bg-zinc-800'
-                            }`}
+                            className={suggestionChipClass(active)}
                           >
                             {c.name}
                           </button>
@@ -951,7 +947,7 @@ export default function AddProductTab({ meta, onRefreshMeta }: Props) {
                 )}
               </div>
               {supplierCtx.suggested.length > 0 && (
-                <div className="flex flex-wrap items-center gap-1">
+                <div className="flex flex-wrap items-center gap-1.5">
                   <span className="inline-flex items-center gap-1 text-[11px] text-zinc-500 dark:text-zinc-400 mr-0.5">
                     <Sparkles className="h-3 w-3" /> Tavsiya:
                   </span>
@@ -962,11 +958,7 @@ export default function AddProductTab({ meta, onRefreshMeta }: Props) {
                         key={s.id}
                         type="button"
                         onClick={() => setSupplierId(s.id)}
-                        className={`rounded-full px-2.5 py-0.5 text-[11px] border cursor-pointer transition-colors ${
-                          active
-                            ? 'bg-zinc-900 text-white border-zinc-900 dark:bg-zinc-100 dark:text-zinc-900 dark:border-zinc-100'
-                            : 'bg-zinc-50 dark:bg-zinc-950 text-zinc-700 dark:text-zinc-300 border-zinc-200 dark:border-zinc-700 hover:bg-zinc-100 dark:hover:bg-zinc-800'
-                        }`}
+                        className={suggestionChipClass(active)}
                       >
                         {s.name}
                       </button>
