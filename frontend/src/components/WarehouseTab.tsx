@@ -273,9 +273,6 @@ export default function WarehouseTab({ meta, onRefreshMeta }: Props) {
                 <Button variant="outline" size="icon" onClick={() => setScanForSearch(true)} title="Shtrix-kod skaneri">
                   <Camera className="h-4 w-4" />
                 </Button>
-                <Button size="icon" onClick={() => runSearch(undefined, true)} disabled={loading}>
-                  <Search className="h-4 w-4" />
-                </Button>
               </div>
               <div className="flex items-center justify-between text-[11px] text-zinc-500 dark:text-zinc-400 px-0.5">
                 <span>

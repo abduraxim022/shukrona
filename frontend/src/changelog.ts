@@ -10,9 +10,18 @@ export const BUILD_COMMIT = typeof __APP_COMMIT__ === 'string' && __APP_COMMIT__
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    id: '2026-12-03-2240',
+    version: 'v1.25',
+    commit: BUILD_COMMIT,
+    datetime: '2026-12-03 22:40',
+    items: [
+      'Ombor qidiruv maydonidagi ortiqcha qidirish (lupacha) tugmasi olib tashlandi — yozish bilan avtomatik qidiradi',
+    ],
+  },
+  {
     id: '2026-12-03-2238',
     version: 'v1.24',
-    commit: BUILD_COMMIT,
+    commit: '806c690',
     datetime: '2026-12-03 22:38',
     items: [
       'Qoldiqni tahrirlaganda Bito.uz ga write-off yuborilgach ilova ekranida ham yangi qoldiq soni darhol saqlanib qolishi tuzatildi (bir nechta omborlar o\'rtasida aqlli taqsimlash bilan)',
