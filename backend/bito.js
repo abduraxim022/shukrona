@@ -324,6 +324,14 @@ export async function getUnits() {
   return unitsCache;
 }
 
+export async function getAllowedUnits() {
+  const all = await getUnits();
+  const pick = (fn) => all.find(fn);
+  const dona = pick((u) => ['piece', 'pcs'].includes(String(u.system_code || '').toLowerCase()) || normSearch(u.name) === 'dona' || normSearch(u.short_name) === 'dona');
+  const kg = pick((u) => String(u.system_code || '').toLowerCase() === 'kilogram' || normSearch(u.name) === 'kg' || normSearch(u.short_name) === 'kg');
+  return [dona, kg].filter(Boolean);
+}
+
 export function unitMap(units) {
   const map = {};
   for (const u of units) {
@@ -1562,4 +1570,187 @@ export async function queryProductSales(query, period = 'today') {
     total_gross_sales: scored.reduce((s, x) => s + x.gross_sales, 0),
     total_est_profit: scored.reduce((s, x) => s + (x.profit_known ? x.est_profit : 0), 0),
   };
+}
+
+let writeOffReasonIdCache = '';
+
+export async function getWriteOffReasonId() {
+  if (writeOffReasonIdCache) return writeOffReasonIdCache;
+  const r = await bitoPost('/reason/get-paging', { page: 1, limit: 20, type: 'write_off' }).catch(() => null);
+  const existing = r?.data?.data?.[0]?._id || r?.data?.data?.[0]?.id || '';
+  if (existing) {
+    writeOffReasonIdCache = existing;
+    return existing;
+  }
+  const created = await bitoPost('/reason/create', {
+    name: 'Qoldiq tuzatish',
+    type: 'write_off',
+    description: 'Shukrona Taminot qoldiqni kamaytirish',
+    is_active: true,
+  });
+  const newId = created?.data?._id || created?.data?.id || '';
+  if (!newId) throw new Error('Bito chiqim (write_off) sababi topilmadi');
+  writeOffReasonIdCache = newId;
+  return newId;
+}
+
+export async function adjustProductStock(productId, targetStock, note = 'Qoldiq tuzatish') {
+  const targetNum = Math.round(Number(targetStock) * 1000) / 1000;
+  if (!Number.isFinite(targetNum) || targetNum < 0) {
+    throw new Error("Qoldiq miqdori 0 dan kichik bo'lmasligi kerak");
+  }
+  const curRes = await bitoGet(`/product/get-by-id/${productId}`);
+  const cur = curRes?.data;
+  if (!cur) throw new Error('Mahsulot topilmadi');
+  const curStock = Math.round(extractStock(cur) * 1000) / 1000;
+  const delta = Math.round((targetNum - curStock) * 1000) / 1000;
+
+  if (Math.abs(delta) < 0.0001) {
+    return { ok: true, mode: 'unchanged', oldStock: curStock, newStock: curStock, delta: 0 };
+  }
+
+  if (delta > 0) {
+    const pr = await getProductPrices(productId);
+    await createPurchase({
+      items: [{
+        product_id: productId,
+        amount: delta,
+        cost: Number(pr.cost || 0),
+        selling_price: Number(pr.sell || 0),
+      }],
+      supplierId: '',
+      note: note || 'Qoldiq tuzatish',
+    });
+  } else {
+    const removeAmt = Math.abs(delta);
+    const reasonId = await getWriteOffReasonId();
+    await bitoPost('/write-off/create', {
+      organization_id: ORG_ID,
+      source_warehouse_id: WAREHOUSE_ID,
+      currency_id: CURRENCY_ID,
+      write_date: new Date().toISOString(),
+      responsible_id: RESPONSIBLE_ID,
+      reason_id: reasonId,
+      action: 'remove',
+      products: [{ product_id: productId, amount: removeAmt }],
+      note: note || 'Qoldiq tuzatish',
+    });
+    await refreshProductById(productId).catch(() => null);
+    invalidateAnalyticsCache();
+  }
+
+  return {
+    ok: true,
+    mode: delta > 0 ? 'purchase' : 'write_off',
+    oldStock: curStock,
+    newStock: targetNum,
+    delta,
+  };
+}
+
+export async function getPurchaseHistory(limit = 30) {
+  const res = await bitoPost('/purchase/get-paging', {
+    page: 1,
+    limit: Math.min(50, Math.max(1, Number(limit) || 30)),
+    organization_id: ORG_ID,
+  });
+  const rows = res?.data?.data || [];
+  return rows.map((r) => ({
+    id: r._id || r.id || '',
+    number: r.number || '',
+    created_at: r.created_at || r.date || '',
+    date: r.date || r.created_at || '',
+    state: r.state || '',
+    supplier_id: r.supplier_id || r.supplier?._id || '',
+    supplier_name: r.supplier?.name || 'Taminotchisiz',
+    responsible_name: r.responsible?.full_name || '',
+    note: r.note || '',
+    total_amount: Math.round(Number(r.total_amount || 0) * 1000) / 1000,
+    total_cost: Math.round(Number(r.total_cost || 0)),
+    total_discount: Math.round(Number(r.total_discount || 0)),
+    total_to_pay: Math.round(Number(r.total_to_pay || r.total_cost || 0)),
+  }));
+}
+
+export async function getPurchaseById(purchaseId) {
+  const res = await bitoGet(`/purchase/get-by-id/${purchaseId}`);
+  const d = res?.data;
+  if (!d) return null;
+  const rawItems = (d.orders || []).flatMap((o) => o.products || []);
+  return {
+    id: d._id || d.id || purchaseId,
+    number: d.number || '',
+    created_at: d.created_at || d.date || '',
+    supplier_name: d.supplier?.name || 'Taminotchisiz',
+    responsible_name: d.responsible?.full_name || '',
+    note: d.note || '',
+    total_amount: Math.round(Number(d.total_amount || 0) * 1000) / 1000,
+    total_cost: Math.round(Number(d.total_cost || 0)),
+    total_discount: Math.round(Number(d.total_discount || 0)),
+    total_to_pay: Math.round(Number(d.total_to_pay || d.total_cost || 0)),
+    items: rawItems.map((it) => ({
+      product_id: it.product_id || it._id || '',
+      name: it.name || '',
+      barcode: it.barcode || '',
+      unit: it.measure?.short_name || it.measure?.name || 'dona',
+      amount: Math.round(Number(it.amount || 0) * 1000) / 1000,
+      cost: Math.round(Number(it.cost || 0)),
+      total_cost: Math.round(Number(it.total_cost || (Number(it.amount || 0) * Number(it.cost || 0)))),
+    })),
+  };
+}
+
+function extractSizeTokens(normText) {
+  const matches = normText.match(/\d+(?:[.,]\d+)?\s*(?:kg|gr|g|ml|l|litr|sht|dona|pachka|mg)?/g) || [];
+  return matches.map((m) => m.replace(/\s+/g, '').replace(',', '.'));
+}
+
+export async function matchInvoiceProductCandidates(latinName, origName = '', barcode = '') {
+  const pool = new Map();
+  const addCands = (list) => {
+    for (const c of list || []) {
+      const id = c?._id || c?.id;
+      if (id && !pool.has(id)) pool.set(id, c);
+    }
+  };
+
+  if (barcode) {
+    const exact = await findByBarcode(barcode);
+    if (exact) return [exact];
+  }
+
+  const queries = [latinName, toLatin(origName)].map((x) => String(x || '').trim()).filter(Boolean);
+  for (const qTry of queries) {
+    addCands(await searchProducts(qTry, 12));
+  }
+
+  // Also search by core words (brand + main noun) so long/noisy invoice lines still surface close matches
+  const qNorm = normSearch(latinName || toLatin(origName));
+  const coreWords = qNorm
+    .split(' ')
+    .filter((w) => w.length >= 3 && !UNIT_STOPWORDS.has(w) && !/^\d+$/.test(w));
+  if (coreWords.length >= 2) {
+    addCands(await searchProducts(coreWords.slice(0, 2).join(' '), 10));
+  }
+  if (pool.size < 4 && coreWords.length >= 1) {
+    addCands(await searchProducts(coreWords[0], 10));
+  }
+
+  const qSizes = extractSizeTokens(qNorm);
+  const scored = [...pool.values()].map((c, idx) => {
+    const cNorm = normSearch(c.name || '');
+    let sc = Math.max(fuzzyMatchScore(qNorm, cNorm), idx === 0 ? 1.5 : 0.8);
+    if (qSizes.length) {
+      const cSizes = extractSizeTokens(cNorm);
+      if (cSizes.some((s) => qSizes.includes(s))) sc += 2.2;
+      else if (cSizes.length) sc -= 0.9;
+    }
+    const overlap = coreWords.filter((w) => cNorm.includes(w)).length;
+    if (coreWords.length) sc += (overlap / coreWords.length) * 1.4;
+    if (extractStock(c) > 0) sc += 0.2;
+    return { c, sc };
+  });
+
+  scored.sort((a, b) => b.sc - a.sc || extractStock(b.c) - extractStock(a.c));
+  return scored.slice(0, 10).map((x) => x.c);
 }

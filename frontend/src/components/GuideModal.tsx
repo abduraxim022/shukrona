@@ -46,8 +46,8 @@ const SECTIONS: GuideSection[] = [
         desc: "Yuqori tugmalar orqali kategoriya yoki taminotchi bo'yicha 200 tagacha mahsulotni barcha narxlari bilan ko'rasiz. Kategoriyalar ichida \"Faqat PLU\" tugmasi tarozi kodi bor mahsulotlarni ajratadi. \"PLU\" bo'limida esa oraliq (masalan 300 dan 400 gacha) yoki \"Oxirgi PLU lar\" ko'rinadi.",
       },
       {
-        title: 'Mahsulot va narxlarni tahrirlash',
-        desc: "Har bir mahsulotning o'ng burchagidagi qalam tugmasini bosib Nomi, PLU kodi, Shtrix-kodi, Kategoriyasi, Kelish narxi va Sotish narxini o'zgartira olasiz. Kelish narxi yozilganda +10%..+30% tez tugmalar sotish narxini hisoblab beradi.",
+        title: 'Mahsulot, qoldiq va narxlarni tahrirlash',
+        desc: "Har bir mahsulotning o'ng burchagidagi qalam tugmasini bosib Nomi, PLU, Shtrix-kodi, Kategoriyasi, Ombordagi qoldig'i (masalan 7 ta o'rniga 5 ta qilish — Bito ga avtomatik chiqim/kirim hujjati yuboriladi), Kelish va Sotish narxini o'zgartira olasiz.",
       },
       {
         title: 'Bosh harfni katta qilish',
@@ -65,8 +65,8 @@ const SECTIONS: GuideSection[] = [
         desc: "\"Rasm tanlash\" tugmasini bosib faktura yoki nakladnoy rasmini yuklang. AI mahsulotlarni lotinchaga o'girib, miqdor va narxlarni o'qiydi hamda ombordagi o'xshash tovarlarga moslaydi.",
       },
       {
-        title: 'Ombordan aynan mos mahsulotni topish',
-        desc: "Agar AI topgan variant to'g'ri kelmasa, mahsulot kartasidagi \"Ombordan qidirish\" tugmasini bosing — nomi, PLU kodi yoki shtrix-kod skaneri orqali ombordagi aynan o'sha tovarni biriktiring. Ombor ro'yxatida yo'q bo'lsa \"Yangi mahsulot sifatida yaratish\" ni tanlang.",
+        title: 'Ombordan yaqin mahsulotlarni topish va Kirimlar tarixi',
+        desc: "AI nakladnoyni o'qigach, har bir qatorda ombordagi eng yaqin mahsulotlar 1-bosishda tanlanadigan tugma sifatida chiqadi. \"Kirimlar tarixi\" bo'limida esa Bito.uz ga yuklangan oxirgi 30 ta kirim va ularning ichidagi tovarlarni ko'rasiz.",
       },
       {
         title: 'Jami summa, chegirma va kiritish',
@@ -80,8 +80,8 @@ const SECTIONS: GuideSection[] = [
     icon: PlusCircle,
     items: [
       {
-        title: "Yangi mahsulot qo'shish",
-        desc: "Mahsulot nomi va O'lchov birligi majburiy (birlik boshida bo'sh turadi — bosib o'zingiz tanlaysiz). Shtrix-kod, PLU, kategoriya, miqdor, kelish va sotish narxini kiriting.",
+        title: "Yangi mahsulot qo'shish (faqat dona va kg)",
+        desc: "Mahsulot nomi va O'lchov birligi (dona yoki kg — boshida bo'sh turadi, 1 bosishda tanlaysiz) majburiy. Shtrix-kod, PLU, kategoriya, miqdor, kelish va sotish narxini kiriting.",
       },
       {
         title: "Mavjud mahsulotga qo'shish",
@@ -171,11 +171,13 @@ const SECTIONS: GuideSection[] = [
         ],
       },
       {
-        title: "Nom, kategoriya va o'chirish amallari",
-        desc: "Nom o'zgartirish, mahsulotlarni kategoriyaga ko'chirish, bosh harflarni katta qilish, taminotchi/kategoriya yaratish yoki mahsulotni o'chirish buyruqlarini berishingiz mumkin.",
+        title: 'Ovozli buyruq va barcha amallar (tasdiq bilan)',
+        desc: "Yozish satri yonidagi mikrofon tugmasini bosib ovozli xabar yuborishingiz mumkin — AI o'zbekcha nutqni tushunib buyruqni bajaradi. Chatga qo'shish, ayirish, qoldiqni tahrirlash (7 -> 5), yangi mahsulot yaratish va o'chirish amallariga ruxsat berilgan, lekin har bir o'zgartirish oldin sizdan alohida tasdiq so'raydi.",
         examples: [
-          'non mahsuloti nomini Issiq non qil',
-          'chupa chups larni Shirinliklar kategoriyasiga otkaz',
+          'pepsi qoldigini 5 ta qil',
+          'olmadan 3 kg ayir',
+          'yangi tovar qosh: Mars 50gr 20 dona kelish 6000 sotish 8000',
+          'oxirgi kirimlar tarixi',
         ],
       },
     ],

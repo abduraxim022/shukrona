@@ -180,6 +180,36 @@ export interface DashboardData {
   problems: DashboardProblemItem[];
 }
 
+export interface PurchaseSummary {
+  id: string;
+  number: string;
+  created_at: string;
+  date: string;
+  state: string;
+  supplier_id: string;
+  supplier_name: string;
+  responsible_name: string;
+  note: string;
+  total_amount: number;
+  total_cost: number;
+  total_discount: number;
+  total_to_pay: number;
+}
+
+export interface PurchaseDetailItem {
+  product_id: string;
+  name: string;
+  barcode: string;
+  unit: string;
+  amount: number;
+  cost: number;
+  total_cost: number;
+}
+
+export interface PurchaseDetail extends PurchaseSummary {
+  items: PurchaseDetailItem[];
+}
+
 export interface ChatMessage {
   role: 'user' | 'bot';
   text: string;

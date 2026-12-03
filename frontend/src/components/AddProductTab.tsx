@@ -541,6 +541,15 @@ export default function AddProductTab({ meta, onRefreshMeta }: Props) {
     [isNew, name, meta.categories, catStatus.version, catStatus.syncedAt]
   );
 
+  const allowedUnits = useMemo(() => {
+    const filtered = meta.units.filter((u) => {
+      const n = u.name.toLowerCase();
+      const s = u.short_name.toLowerCase();
+      return n === 'dona' || s === 'dona' || n === 'kg' || s === 'kg';
+    });
+    return filtered.length ? filtered : meta.units;
+  }, [meta.units]);
+
   const existingCatSuggestions = useMemo(
     () => (!isNew && selectedExisting ? suggestCategoriesForName(selectedExisting.name, meta.categories, 4) : []),
     [isNew, selectedExisting, meta.categories, catStatus.version, catStatus.syncedAt]
@@ -740,13 +749,25 @@ export default function AddProductTab({ meta, onRefreshMeta }: Props) {
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
                 <div>
                   <label className="text-xs font-medium text-zinc-500 mb-1 block">O'lchov birligi *</label>
-                  <SearchSelect
-                    value={unitId}
-                    onChange={setUnitId}
-                    placeholder="O'lchov birligini tanlang *"
-                    options={meta.units.map((u) => ({ value: u.id, label: u.name }))}
-                    searchPlaceholder="Birlik qidirish..."
-                  />
+                  <div className="grid grid-cols-2 gap-2 h-10">
+                    {allowedUnits.map((u) => {
+                      const active = unitId === u.id;
+                      return (
+                        <button
+                          key={u.id}
+                          type="button"
+                          onClick={() => setUnitId(u.id)}
+                          className={`rounded-lg border text-sm font-medium cursor-pointer transition-colors ${
+                            active
+                              ? 'bg-zinc-900 text-white border-zinc-900 dark:bg-zinc-100 dark:text-zinc-900 dark:border-zinc-100'
+                              : 'bg-white dark:bg-zinc-950 text-zinc-700 dark:text-zinc-300 border-zinc-200 dark:border-zinc-800 hover:bg-zinc-50 dark:hover:bg-zinc-900'
+                          }`}
+                        >
+                          {u.name}
+                        </button>
+                      );
+                    })}
+                  </div>
                 </div>
                 <div>
                   <label className="text-xs font-medium text-zinc-500 mb-1 block">Kategoriya</label>
@@ -1012,13 +1033,25 @@ export default function AddProductTab({ meta, onRefreshMeta }: Props) {
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                   <div>
                     <label className="text-xs font-medium text-zinc-500 dark:text-zinc-400 mb-1 block">O'lchov birligi *</label>
-                    <SearchSelect
-                      value={eqUnitId}
-                      onChange={setEqUnitId}
-                      placeholder="Tanlang *"
-                      options={meta.units.map((u) => ({ value: u.id, label: u.name }))}
-                      searchPlaceholder="Birlik qidirish..."
-                    />
+                    <div className="grid grid-cols-2 gap-2 h-10">
+                      {allowedUnits.map((u) => {
+                        const active = eqUnitId === u.id;
+                        return (
+                          <button
+                            key={u.id}
+                            type="button"
+                            onClick={() => setEqUnitId(u.id)}
+                            className={`rounded-lg border text-sm font-medium cursor-pointer transition-colors ${
+                              active
+                                ? 'bg-zinc-900 text-white border-zinc-900 dark:bg-zinc-100 dark:text-zinc-900 dark:border-zinc-100'
+                                : 'bg-white dark:bg-zinc-950 text-zinc-700 dark:text-zinc-300 border-zinc-200 dark:border-zinc-800 hover:bg-zinc-50 dark:hover:bg-zinc-900'
+                            }`}
+                          >
+                            {u.name}
+                          </button>
+                        );
+                      })}
+                    </div>
                   </div>
                   <div>
                     <label className="text-xs font-medium text-zinc-500 dark:text-zinc-400 mb-1 block">Kategoriya</label>

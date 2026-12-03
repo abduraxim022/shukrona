@@ -10,9 +10,23 @@ export const BUILD_COMMIT = typeof __APP_COMMIT__ === 'string' && __APP_COMMIT__
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    id: '2026-12-03-2222',
+    version: 'v1.23',
+    commit: BUILD_COMMIT,
+    datetime: '2026-12-03 22:22',
+    items: [
+      'AI Chatga Ovozli buyruq (mikrofon) qo\'shildi — o\'zbekcha nutqni eshitib matnga o\'giradi va buyruqni bajaradi',
+      'Mahsulotni tahrirlashda (Ombor va Muammoli) hamda AI Chatda qoldiq miqdorini oshirish yoki kamaytirish (masalan 7 ta dan 5 ta qilish — Bito write-off/kirim orqali) qo\'shildi',
+      'AI Chatga barcha amaliyotlar (qo\'shish, ayirish, yangi mahsulot yaratish, qoldiq/shtrix-kod/narx/PLU tahrirlash, o\'chirish) uchun ruxsat berildi va har biri alohida tasdiq bilan ishlaydi',
+      'O\'lchov birliklari faqat "dona" va "kg" qilib soddalashtirildi (tezkor 1-bosish tugmalari)',
+      'Nakladnoy bo\'limida Bito.uz dagi oxirgi 30 ta "Kirimlar tarixi" jurnali (ichidagi tovarlari bilan) hamda "Yaqin tovarlar" bo\'yicha yaxshilangan moslashtirish qo\'shildi',
+      'Barcha bo\'limlar yanada toza, minimalistik dizaynga yangilandi',
+    ],
+  },
+  {
     id: '2026-12-03-2202',
     version: 'v1.22',
-    commit: BUILD_COMMIT,
+    commit: '5104b9c',
     datetime: '2026-12-03 22:02',
     items: [
       'Mavjudga qo\'shishda mahsulot tanlangandan keyin yashil karta o\'z-o\'zidan yo\'qolib qolishi xatosi (fon kesh yangilanishi sababli qidiruv qayta ishga tushishi) to\'liq tuzatildi',

@@ -8,8 +8,10 @@ import {
   History,
   Loader2,
   MessageSquarePlus,
+  Mic,
   Send,
   SkipForward,
+  Square,
   Trash2,
   X,
 } from 'lucide-react';
@@ -55,8 +57,8 @@ const WELCOME_MSG: ChatMessage = {
 
 const QUICK_PROMPTS = [
   'Bugungi savdo hisoboti',
+  'Oxirgi kirimlar tarixi',
   'Xodimlar haqida hisobot',
-  'Eng kop sotilgan tovarlar',
   'Eng kop foyda keltiradigan tovarlar',
   'Muammoli tovarlarni korsat',
 ];
@@ -114,8 +116,22 @@ export default function ChatbotTab({ meta, onOpenDashboard, onRefreshMeta }: Pro
   const [showArchive, setShowArchive] = useState(false);
   const [input, setInput] = useState('');
   const [sending, setSending] = useState(false);
+  const [recording, setRecording] = useState(false);
+  const [recSec, setRecSec] = useState(0);
   const [busyKey, setBusyKey] = useState<string | null>(null);
   const endRef = useRef<HTMLDivElement>(null);
+  const recRef = useRef<MediaRecorder | null>(null);
+  const recStreamRef = useRef<MediaStream | null>(null);
+  const recChunksRef = useRef<BlobPart[]>([]);
+  const recCancelledRef = useRef(false);
+  const recTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (recTimerRef.current) window.clearInterval(recTimerRef.current);
+      recStreamRef.current?.getTracks().forEach((t) => t.stop());
+    };
+  }, []);
 
   useEffect(() => {
     localStorage.setItem(ACTIVE_CHAT_KEY, activeId);
@@ -218,6 +234,110 @@ export default function ChatbotTab({ meta, onOpenDashboard, onRefreshMeta }: Pro
       scrollToEnd();
     } finally {
       setSending(false);
+    }
+  }
+
+  async function startVoice() {
+    if (sending || recording) return;
+    if (!navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === 'undefined') {
+      toast.error("Ovoz yozish qo'llab-quvvatlanmaydi");
+      return;
+    }
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      const candidates = ['audio/webm;codecs=opus', 'audio/webm', 'audio/mp4', 'audio/ogg'];
+      const mimeType = candidates.find((m) => MediaRecorder.isTypeSupported(m)) || '';
+      const recorder = mimeType ? new MediaRecorder(stream, { mimeType }) : new MediaRecorder(stream);
+
+      recChunksRef.current = [];
+      recCancelledRef.current = false;
+      recStreamRef.current = stream;
+      recRef.current = recorder;
+
+      recorder.ondataavailable = (ev) => {
+        if (ev.data && ev.data.size > 0) recChunksRef.current.push(ev.data);
+      };
+
+      recorder.onstop = async () => {
+        if (recTimerRef.current) {
+          window.clearInterval(recTimerRef.current);
+          recTimerRef.current = null;
+        }
+        stream.getTracks().forEach((t) => t.stop());
+        recStreamRef.current = null;
+        recRef.current = null;
+        setRecording(false);
+        setRecSec(0);
+
+        if (recCancelledRef.current || !recChunksRef.current.length) return;
+        const type = recorder.mimeType || mimeType || 'audio/webm';
+        const ext = type.includes('mp4') ? 'm4a' : type.includes('ogg') ? 'ogg' : 'webm';
+        const blob = new Blob(recChunksRef.current, { type });
+
+        const history = messages.slice(-6).map((m) => `${m.role === 'user' ? 'User' : 'Bot'}: ${m.text}`);
+        const fd = new FormData();
+        fd.append('audio', blob, `voice.${ext}`);
+        fd.append('history', JSON.stringify(history));
+        if (lastProd) fd.append('last_product', JSON.stringify(lastProd));
+
+        setSending(true);
+        scrollToEnd();
+        try {
+          const res = await apiFetch<{
+            transcript?: string;
+            reply: string;
+            products?: Product[];
+            last_product?: Product;
+            confirm?: ChatConfirm;
+            confirms?: ChatConfirm[];
+            add_draft?: ChatAddDraft;
+            add_drafts?: ChatAddDraft[];
+            report?: SalesReport;
+            analytics_rows?: AnalyticsRow[];
+            dashboard_preview?: DashboardData;
+          }>('/api/chat/voice', { method: 'POST', body: fd });
+          if (res.last_product) setLastProd(res.last_product);
+          const confirms = res.confirms?.length ? res.confirms : (res.confirm ? [res.confirm] : undefined);
+          const addDrafts = res.add_drafts?.length ? res.add_drafts : (res.add_draft ? [res.add_draft] : undefined);
+          setMessages((prev) => [
+            ...prev,
+            { role: 'user', text: res.transcript || '(Ovozli xabar)' },
+            {
+              role: 'bot',
+              text: res.reply,
+              products: res.products,
+              confirms,
+              add_drafts: addDrafts,
+              report: res.report,
+              analytics_rows: res.analytics_rows,
+              dashboard_preview: res.dashboard_preview,
+            },
+          ]);
+          scrollToEnd();
+        } catch (e: any) {
+          toast.error('Ovozli buyruqda xato', e.message);
+        } finally {
+          setSending(false);
+        }
+      };
+
+      recorder.start();
+      setRecording(true);
+      setRecSec(0);
+      recTimerRef.current = window.setInterval(() => setRecSec((s) => s + 1), 1000);
+    } catch {
+      toast.error('Mikrofon ruxsati berilmadi');
+    }
+  }
+
+  function stopVoice(cancel = false) {
+    recCancelledRef.current = cancel;
+    if (recRef.current && recRef.current.state !== 'inactive') {
+      recRef.current.stop();
+    } else {
+      recStreamRef.current?.getTracks().forEach((t) => t.stop());
+      setRecording(false);
+      setRecSec(0);
     }
   }
 
@@ -691,18 +811,49 @@ export default function ChatbotTab({ meta, onOpenDashboard, onRefreshMeta }: Pro
         <div ref={endRef} />
       </div>
 
-      <div className="flex items-center gap-2">
-        <Input
-          placeholder="Buyruq yoki savol yozing..."
-          value={input}
-          onChange={(e) => setInput(e.target.value)}
-          onKeyDown={(e) => e.key === 'Enter' && sendMsg()}
-          disabled={sending}
-        />
-        <Button size="icon" onClick={() => sendMsg()} disabled={sending}>
-          {sending ? <Loader2 className="h-4 w-4 animate-spin" /> : <Send className="h-4 w-4" />}
-        </Button>
-      </div>
+      {recording ? (
+        <div className="flex items-center justify-between gap-2 rounded-xl border border-red-200 dark:border-red-900/60 bg-red-50/70 dark:bg-red-950/30 px-3 py-2">
+          <div className="flex items-center gap-2 text-xs font-medium text-red-700 dark:text-red-300">
+            <span className="h-2.5 w-2.5 rounded-full bg-red-500 animate-pulse" />
+            <span>
+              Gapiring... {Math.floor(recSec / 60)}:{String(recSec % 60).padStart(2, '0')}
+            </span>
+          </div>
+          <div className="flex items-center gap-1.5">
+            <Button variant="ghost" size="sm" onClick={() => stopVoice(true)}>
+              <X className="h-3.5 w-3.5" />
+              <span>Bekor</span>
+            </Button>
+            <Button size="sm" onClick={() => stopVoice(false)}>
+              <Square className="h-3.5 w-3.5" />
+              <span>Yuborish</span>
+            </Button>
+          </div>
+        </div>
+      ) : (
+        <div className="flex items-center gap-2">
+          <Input
+            placeholder="Buyruq, ovoz yoki savol..."
+            value={input}
+            onChange={(e) => setInput(e.target.value)}
+            onKeyDown={(e) => e.key === 'Enter' && sendMsg()}
+            disabled={sending}
+          />
+          <Button
+            type="button"
+            variant="outline"
+            size="icon"
+            onClick={startVoice}
+            disabled={sending}
+            title="Ovozli buyruq"
+          >
+            <Mic className="h-4 w-4" />
+          </Button>
+          <Button size="icon" onClick={() => sendMsg()} disabled={sending}>
+            {sending ? <Loader2 className="h-4 w-4 animate-spin" /> : <Send className="h-4 w-4" />}
+          </Button>
+        </div>
+      )}
 
       {showArchive && (
         <div

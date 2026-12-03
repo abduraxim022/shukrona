@@ -24,6 +24,7 @@ export default function EditProductModal({ product, meta, onClose, onSaved }: Pr
   const [edCat, setEdCat] = useState('');
   const [edCost, setEdCost] = useState('');
   const [edSell, setEdSell] = useState('');
+  const [edStock, setEdStock] = useState('');
   const [saving, setSaving] = useState(false);
   const [scanning, setScanning] = useState(false);
   const [liveProduct, setLiveProduct] = useState<Product | null>(product);
@@ -40,6 +41,7 @@ export default function EditProductModal({ product, meta, onClose, onSaved }: Pr
     setEdCat(product.category_id || '');
     setEdCost(product.cost > 0 ? String(product.cost) : '');
     setEdSell(product.sell > 0 ? String(product.sell) : '');
+    setEdStock(String(product.stock ?? 0));
 
     if (product.cost === 0 || !product.supplier_names?.length) {
       const pid = product.id;
@@ -51,6 +53,7 @@ export default function EditProductModal({ product, meta, onClose, onSaved }: Pr
           setLiveProduct((cur) => (cur && cur.id === pid ? fresh : cur));
           setEdCost((cur) => (!cur && fresh.cost > 0 ? String(fresh.cost) : cur));
           setEdSell((cur) => (!cur && fresh.sell > 0 ? String(fresh.sell) : cur));
+          setEdStock(String(fresh.stock ?? 0));
         })
         .catch(() => {});
     }
@@ -58,8 +61,17 @@ export default function EditProductModal({ product, meta, onClose, onSaved }: Pr
 
   if (!product || !liveProduct) return null;
 
+  const parsedStock = parseFloat(edStock);
+  const stockValid = edStock.trim() !== '' && Number.isFinite(parsedStock) && parsedStock >= 0;
+  const stockDelta = stockValid ? Math.round((parsedStock - Number(liveProduct.stock ?? 0)) * 1000) / 1000 : 0;
+  const stockChanged = stockValid && Math.abs(stockDelta) >= 0.0001;
+
   async function saveEdit() {
     if (!liveProduct) return;
+    if (edStock.trim() !== '' && (!Number.isFinite(parsedStock) || parsedStock < 0)) {
+      toast.error("Qoldiq miqdori noto'g'ri", "Qoldiq 0 dan kichik bo'lmasligi kerak");
+      return;
+    }
     setSaving(true);
     const origCostStr = liveProduct.cost > 0 ? String(liveProduct.cost) : '';
     const origSellStr = liveProduct.sell > 0 ? String(liveProduct.sell) : '';
@@ -83,6 +95,7 @@ export default function EditProductModal({ product, meta, onClose, onSaved }: Pr
           new_category_id: edCat || null,
           new_cost: costChanged ? (edCost.trim() === '' ? 0 : (parseFloat(edCost) || 0)) : null,
           new_sell: sellChanged ? (edSell.trim() === '' ? 0 : (parseFloat(edSell) || 0)) : null,
+          ...(stockChanged ? { new_stock: parsedStock } : {}),
         }),
       });
       const updatedProd: Product = res.updated_products?.[0] || {
@@ -95,6 +108,7 @@ export default function EditProductModal({ product, meta, onClose, onSaved }: Pr
         category_name: meta.categories.find((c) => c.id === edCat)?.name || liveProduct.category_name,
         cost: costChanged ? (res.cost ?? (parseFloat(edCost) || 0)) : liveProduct.cost,
         sell: sellChanged ? (res.sell ?? (parseFloat(edSell) || 0)) : liveProduct.sell,
+        stock: stockChanged ? parsedStock : liveProduct.stock,
       };
       patchCatalogProduct(updatedProd, res.catalog_version);
       if (!res.plu_saved) {
@@ -162,9 +176,20 @@ export default function EditProductModal({ product, meta, onClose, onSaved }: Pr
               searchPlaceholder="Kategoriya qidirish..."
             />
           </div>
-          <div className="grid grid-cols-2 gap-2">
+          <div className="grid grid-cols-3 gap-2">
             <div>
-              <label className="text-xs font-medium text-zinc-500 dark:text-zinc-400 mb-1 block">Kelish narxi (so'm)</label>
+              <label className="text-xs font-medium text-zinc-500 dark:text-zinc-400 mb-1 block">
+                Qoldiq ({liveProduct.unit})
+              </label>
+              <Input
+                type="number"
+                placeholder="0"
+                value={edStock}
+                onChange={(e) => setEdStock(e.target.value)}
+              />
+            </div>
+            <div>
+              <label className="text-xs font-medium text-zinc-500 dark:text-zinc-400 mb-1 block">Kelish (so'm)</label>
               <Input
                 type="number"
                 placeholder="0"
@@ -173,7 +198,7 @@ export default function EditProductModal({ product, meta, onClose, onSaved }: Pr
               />
             </div>
             <div>
-              <label className="text-xs font-medium text-zinc-500 dark:text-zinc-400 mb-1 block">Sotish narxi (so'm)</label>
+              <label className="text-xs font-medium text-zinc-500 dark:text-zinc-400 mb-1 block">Sotish (so'm)</label>
               <Input
                 type="number"
                 placeholder="0"
@@ -182,6 +207,12 @@ export default function EditProductModal({ product, meta, onClose, onSaved }: Pr
               />
             </div>
           </div>
+          {stockChanged && (
+            <div className="rounded-lg border border-zinc-200 dark:border-zinc-800 bg-zinc-50 dark:bg-zinc-950/70 px-2.5 py-1.5 text-[11px] text-zinc-600 dark:text-zinc-300">
+              Ombordagi qoldiq: <b>{liveProduct.stock}</b> → <b>{parsedStock} {liveProduct.unit}</b>{' '}
+              ({stockDelta < 0 ? `${stockDelta} chiqim hujjati` : `+${stockDelta} kirim hujjati`})
+            </div>
+          )}
           <PackCalculator
             showPackCount={false}
             initialPackPrice={parseFloat(edCost) || 0}

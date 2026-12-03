@@ -1,7 +1,22 @@
-import { useEffect, useRef, useState } from 'react';
-import { AlertTriangle, Camera, CheckCircle2, FileImage, RefreshCw, Search, Trash2, Upload, X } from 'lucide-react';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import {
+  AlertTriangle,
+  Camera,
+  CheckCircle2,
+  ChevronDown,
+  ChevronUp,
+  FileImage,
+  History,
+  Loader2,
+  RefreshCw,
+  Search,
+  Sparkles,
+  Trash2,
+  Upload,
+  X,
+} from 'lucide-react';
 import { apiFetch, fmt } from '../api';
-import type { InvoiceItem, MetaData, Product } from '../api';
+import type { InvoiceCandidate, InvoiceItem, MetaData, Product, PurchaseDetail, PurchaseSummary } from '../api';
 import {
   findCatalogBarcodeLocal,
   isCatalogReady,
@@ -24,6 +39,7 @@ interface Props {
 }
 
 export default function InvoiceTab({ meta, onRefreshMeta }: Props) {
+  const [subTab, setSubTab] = useState<'upload' | 'history'>('upload');
   const [items, setItems] = useState<InvoiceItem[]>([]);
   const [suggestedSups, setSuggestedSups] = useState<{ id: string; name: string }[]>([]);
   const [supplierId, setSupplierId] = useState<string>('none');
@@ -39,8 +55,66 @@ export default function InvoiceTab({ meta, onRefreshMeta }: Props) {
   const [matchQ, setMatchQ] = useState('');
   const [matchResults, setMatchResults] = useState<Product[]>([]);
   const [matchLoading, setMatchLoading] = useState(false);
+
+  const [history, setHistory] = useState<PurchaseSummary[]>(() => {
+    try {
+      return JSON.parse(localStorage.getItem('shukrona_purchase_history_v1') || '[]');
+    } catch {
+      return [];
+    }
+  });
+  const [historyLoading, setHistoryLoading] = useState(false);
+  const [expandedId, setExpandedId] = useState<string | null>(null);
+  const [expandedDetail, setExpandedDetail] = useState<Record<string, PurchaseDetail>>({});
+
   const matchSeqRef = useRef(0);
   const supCardRef = useRef<HTMLDivElement>(null);
+
+  const allowedUnits = useMemo(() => {
+    const filtered = meta.units.filter((u) => {
+      const n = u.name.toLowerCase();
+      const s = u.short_name.toLowerCase();
+      return n === 'dona' || s === 'dona' || n === 'kg' || s === 'kg';
+    });
+    return filtered.length ? filtered : meta.units;
+  }, [meta.units]);
+
+  async function loadHistory(silent = false) {
+    if (!silent) setHistoryLoading(true);
+    try {
+      const res = await apiFetch<{ items: PurchaseSummary[] }>('/api/purchases/history?limit=30');
+      const list = res.items || [];
+      setHistory(list);
+      localStorage.setItem('shukrona_purchase_history_v1', JSON.stringify(list));
+    } catch (e: any) {
+      if (!silent) toast.error('Kirimlar tarixi yuklanmadi', e.message);
+    } finally {
+      setHistoryLoading(false);
+    }
+  }
+
+  async function togglePurchaseDetail(id: string) {
+    if (expandedId === id) {
+      setExpandedId(null);
+      return;
+    }
+    setExpandedId(id);
+    if (expandedDetail[id]) return;
+    try {
+      const res = await apiFetch<{ item: PurchaseDetail }>(`/api/purchases/${encodeURIComponent(id)}`);
+      if (res.item) {
+        setExpandedDetail((prev) => ({ ...prev, [id]: res.item }));
+      }
+    } catch (e: any) {
+      toast.error("Tafsilotlar yuklanmadi", e.message);
+    }
+  }
+
+  useEffect(() => {
+    if (subTab === 'history') {
+      loadHistory(history.length > 0);
+    }
+  }, [subTab]);
 
   async function runWarehouseSearch(q: string, forceRemote = false) {
     const clean = q.trim();
@@ -166,16 +240,37 @@ export default function InvoiceTab({ meta, onRefreshMeta }: Props) {
         suggested_suppliers: { id: string; name: string }[];
         supplier_hint: string;
       }>('/api/invoice/analyze', { method: 'POST', body: fd });
-      setItems(res.products);
+      const enrichedProducts = (res.products || []).map((it) => {
+        if (!isCatalogReady()) return it;
+        const pool: InvoiceCandidate[] = [...(it.candidates || [])];
+        const seen = new Set(pool.map((c) => c.id));
+        const localHits = searchCatalogLocal(it.ai_name || it.original_name || '', 8);
+        for (const p of localHits) {
+          if (!seen.has(p.id)) {
+            seen.add(p.id);
+            pool.push({
+              id: p.id,
+              name: p.name,
+              stock: p.stock,
+              unit: p.unit,
+              cost: p.cost,
+              sell: p.sell,
+              barcode: p.barcode,
+            });
+          }
+        }
+        return { ...it, candidates: pool.slice(0, 10) };
+      });
+      setItems(enrichedProducts);
       setSuggestedSups(res.suggested_suppliers);
       setSupHint(res.supplier_hint || '');
       setSupplierId(res.suggested_suppliers.length ? res.suggested_suppliers[0].id : 'none');
-      if (!res.products.length) {
+      if (!enrichedProducts.length) {
         setResultOk(false);
         setResultMsg('Rasmdan mahsulot topilmadi.');
         toast.error('Rasmdan mahsulot topilmadi');
       } else {
-        toast.success("Nakladnoy o'qildi", `${res.products.length} ta mahsulot topildi`);
+        toast.success("Nakladnoy o'qildi", `${enrichedProducts.length} ta mahsulot va yaqin variantlar tayyor`);
       }
     } catch (err: any) {
       setResultOk(false);
@@ -291,23 +386,144 @@ export default function InvoiceTab({ meta, onRefreshMeta }: Props) {
 
   return (
     <div className="flex flex-col gap-3">
-      <Card>
-        <CardContent className="p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-          <div>
-            <h2 className="text-sm font-semibold">Nakladnoy yuklash</h2>
-            <p className="text-xs text-zinc-500 mt-0.5">
-              AI o'qiydi va ombordagi o'xshash mahsulotlarga moslaydi
-            </p>
-          </div>
-          <label>
-            <span className="inline-flex h-10 items-center justify-center gap-2 rounded-lg bg-zinc-900 px-4 text-sm font-medium text-white hover:bg-zinc-800 dark:bg-zinc-100 dark:text-zinc-900 dark:hover:bg-zinc-200 cursor-pointer">
-              <Upload className="h-4 w-4" />
-              <span>{analyzing ? 'Tahlil qilinmoqda...' : 'Rasm tanlash'}</span>
+      <div className="flex items-center gap-1.5">
+        <Button
+          variant={subTab === 'upload' ? 'default' : 'outline'}
+          size="sm"
+          className="rounded-full"
+          onClick={() => setSubTab('upload')}
+        >
+          <Upload className="h-3.5 w-3.5" />
+          <span>Nakladnoy yuklash</span>
+        </Button>
+        <Button
+          variant={subTab === 'history' ? 'default' : 'outline'}
+          size="sm"
+          className="rounded-full"
+          onClick={() => setSubTab('history')}
+        >
+          <History className="h-3.5 w-3.5" />
+          <span>Kirimlar tarixi</span>
+        </Button>
+      </div>
+
+      {subTab === 'history' && (
+        <div className="flex flex-col gap-2.5">
+          <div className="flex items-center justify-between px-0.5">
+            <span className="text-xs text-zinc-500 dark:text-zinc-400">
+              Bito.uz ga yuklangan oxirgi {history.length} ta kirim
             </span>
-            <input type="file" accept="image/*" hidden onChange={handleFile} disabled={analyzing} />
-          </label>
-        </CardContent>
-      </Card>
+            <Button variant="outline" size="sm" onClick={() => loadHistory(false)} disabled={historyLoading}>
+              {historyLoading ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <RefreshCw className="h-3.5 w-3.5" />}
+              <span>Yangilash</span>
+            </Button>
+          </div>
+
+          {historyLoading && !history.length && (
+            <Card>
+              <CardContent className="p-6 flex items-center gap-2 text-xs text-zinc-500">
+                <Loader2 className="h-4 w-4 animate-spin" />
+                <span>Kirimlar tarixi yuklanmoqda...</span>
+              </CardContent>
+            </Card>
+          )}
+
+          {!historyLoading && !history.length && (
+            <Card>
+              <CardContent className="p-6 text-center text-xs text-zinc-500">
+                Hali kirimlar topilmadi.
+              </CardContent>
+            </Card>
+          )}
+
+          {history.map((h) => {
+            const isOpen = expandedId === h.id;
+            const det = expandedDetail[h.id];
+            return (
+              <Card key={h.id}>
+                <CardContent className="p-3.5 flex flex-col gap-2">
+                  <button
+                    type="button"
+                    onClick={() => togglePurchaseDetail(h.id)}
+                    className="w-full text-left flex items-start justify-between gap-2 cursor-pointer"
+                  >
+                    <div className="min-w-0">
+                      <div className="flex items-center gap-1.5 flex-wrap">
+                        <span className="text-sm font-semibold text-zinc-900 dark:text-zinc-100">
+                          {h.supplier_name}
+                        </span>
+                        {h.number && <Badge variant="outline">#{h.number}</Badge>}
+                      </div>
+                      <div className="text-[11px] text-zinc-500 dark:text-zinc-400 mt-0.5">
+                        {String(h.created_at || h.date).slice(0, 10)} • {h.total_amount} birlik
+                        {h.responsible_name ? ` • ${h.responsible_name}` : ''}
+                      </div>
+                    </div>
+                    <div className="flex items-center gap-1.5 shrink-0">
+                      <div className="text-right">
+                        <div className="text-sm font-semibold text-zinc-950 dark:text-zinc-50">
+                          {fmt(h.total_to_pay || h.total_cost)} so&apos;m
+                        </div>
+                      </div>
+                      {isOpen ? <ChevronUp className="h-4 w-4 text-zinc-400" /> : <ChevronDown className="h-4 w-4 text-zinc-400" />}
+                    </div>
+                  </button>
+
+                  {isOpen && (
+                    <div className="border-t border-zinc-100 dark:border-zinc-800 pt-2 flex flex-col gap-1.5 text-xs">
+                      {!det ? (
+                        <div className="flex items-center gap-1.5 text-zinc-400 py-1">
+                          <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                          <span>Tovarlar yuklanmoqda...</span>
+                        </div>
+                      ) : det.items.length === 0 ? (
+                        <span className="text-zinc-400">Tovarlar ro&apos;yxati bo&apos;sh.</span>
+                      ) : (
+                        det.items.map((pi, pIdx) => (
+                          <div
+                            key={`${pi.product_id}-${pIdx}`}
+                            className="flex items-center justify-between gap-2 py-1 border-b last:border-b-0 border-zinc-100 dark:border-zinc-800/60"
+                          >
+                            <div className="min-w-0">
+                              <div className="font-medium text-zinc-800 dark:text-zinc-200 truncate">{pi.name}</div>
+                              <div className="text-[11px] text-zinc-500 dark:text-zinc-400">
+                                {pi.amount} {pi.unit} × {fmt(pi.cost)} so&apos;m
+                              </div>
+                            </div>
+                            <span className="font-semibold text-zinc-900 dark:text-zinc-100 shrink-0">
+                              {fmt(pi.total_cost)} so&apos;m
+                            </span>
+                          </div>
+                        ))
+                      )}
+                    </div>
+                  )}
+                </CardContent>
+              </Card>
+            );
+          })}
+        </div>
+      )}
+
+      {subTab === 'upload' && (
+        <>
+          <Card>
+            <CardContent className="p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div>
+                <h2 className="text-sm font-semibold">Nakladnoy yuklash</h2>
+                <p className="text-xs text-zinc-500 mt-0.5">
+                  AI o&apos;qiydi va ombordagi yaqin mahsulotlarga moslaydi
+                </p>
+              </div>
+              <label>
+                <span className="inline-flex h-10 items-center justify-center gap-2 rounded-lg bg-zinc-900 px-4 text-sm font-medium text-white hover:bg-zinc-800 dark:bg-zinc-100 dark:text-zinc-900 dark:hover:bg-zinc-200 cursor-pointer">
+                  <Upload className="h-4 w-4" />
+                  <span>{analyzing ? 'Tahlil qilinmoqda...' : 'Rasm tanlash'}</span>
+                </span>
+                <input type="file" accept="image/*" hidden onChange={handleFile} disabled={analyzing} />
+              </label>
+            </CardContent>
+          </Card>
 
       {resultMsg && (
         <Card className={resultOk ? 'border-emerald-300 bg-emerald-50/50 dark:border-emerald-800 dark:bg-emerald-950/30 dark:text-emerald-200' : 'border-red-300 bg-red-50/50 dark:border-red-800 dark:bg-red-950/30 dark:text-red-200'}>
@@ -413,6 +629,40 @@ export default function InvoiceTab({ meta, onRefreshMeta }: Props) {
                       ))}
                       <option value="__new__">Yangi mahsulot sifatida yaratish</option>
                     </Select>
+
+                    {it.candidates.length > 0 && (
+                      <div className="mt-1.5 flex flex-wrap items-center gap-1">
+                        <span className="inline-flex items-center gap-1 text-[11px] text-zinc-500 dark:text-zinc-400 mr-0.5">
+                          <Sparkles className="h-3 w-3" /> Yaqin tovarlar:
+                        </span>
+                        {it.candidates.slice(0, 4).map((c) => {
+                          const active = !it.is_new && it.matched_id === c.id;
+                          return (
+                            <button
+                              key={c.id}
+                              type="button"
+                              onClick={() =>
+                                updateItem(idx, {
+                                  is_new: false,
+                                  matched_id: c.id,
+                                  matched_name: c.name,
+                                  matched_stock: c.stock,
+                                  purchase_price: it.purchase_price > 0 ? it.purchase_price : (c.cost || 0),
+                                  selling_price: it.selling_price > 0 ? it.selling_price : (c.sell || 0),
+                                })
+                              }
+                              className={`rounded-full px-2 py-0.5 text-[11px] border cursor-pointer transition-colors max-w-full truncate ${
+                                active
+                                  ? 'bg-zinc-900 text-white border-zinc-900 dark:bg-zinc-100 dark:text-zinc-900 dark:border-zinc-100'
+                                  : 'bg-zinc-50 dark:bg-zinc-950 text-zinc-700 dark:text-zinc-300 border-zinc-200 dark:border-zinc-700 hover:bg-zinc-100 dark:hover:bg-zinc-800'
+                              }`}
+                            >
+                              {c.name} ({c.stock} {c.unit})
+                            </button>
+                          );
+                        })}
+                      </div>
+                    )}
 
                     {matchOpenIdx === idx && (
                       <div className="mt-2 rounded-lg border border-zinc-200 dark:border-zinc-800 bg-zinc-50 dark:bg-zinc-950/60 p-2 flex flex-col gap-1.5">
@@ -553,7 +803,7 @@ export default function InvoiceTab({ meta, onRefreshMeta }: Props) {
                   )}
 
                   {it.is_new && (
-                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                       <div>
                         <label className="text-xs font-medium text-zinc-500 dark:text-zinc-400 mb-1 block">Shtrix-kod</label>
                         <div className="flex gap-2">
@@ -584,6 +834,35 @@ export default function InvoiceTab({ meta, onRefreshMeta }: Props) {
                           options={meta.categories.map((c) => ({ value: c.id, label: c.name }))}
                           searchPlaceholder="Kategoriya qidirish..."
                         />
+                      </div>
+                      <div>
+                        <label className="text-xs font-medium text-zinc-500 dark:text-zinc-400 mb-1 block">Birlik (dona / kg)</label>
+                        <div className="grid grid-cols-2 gap-1.5 h-10">
+                          {allowedUnits.map((u) => {
+                            const active = it.unit_id === u.id;
+                            const isKg = u.name.toLowerCase() === 'kg';
+                            return (
+                              <button
+                                key={u.id}
+                                type="button"
+                                onClick={() =>
+                                  updateItem(idx, {
+                                    unit_id: u.id,
+                                    unit_label: u.short_name || u.name,
+                                    is_weight: isKg,
+                                  })
+                                }
+                                className={`rounded-lg border text-xs font-medium cursor-pointer transition-colors ${
+                                  active
+                                    ? 'bg-zinc-900 text-white border-zinc-900 dark:bg-zinc-100 dark:text-zinc-900 dark:border-zinc-100'
+                                    : 'bg-white dark:bg-zinc-950 text-zinc-700 dark:text-zinc-300 border-zinc-200 dark:border-zinc-800'
+                                }`}
+                              >
+                                {u.name}
+                              </button>
+                            );
+                          })}
+                        </div>
                       </div>
                     </div>
                   )}
@@ -620,6 +899,8 @@ export default function InvoiceTab({ meta, onRefreshMeta }: Props) {
               </div>
             </CardContent>
           </Card>
+        </>
+      )}
         </>
       )}
 
@@ -663,7 +944,7 @@ export default function InvoiceTab({ meta, onRefreshMeta }: Props) {
         </div>
       )}
 
-      {!items.length && !analyzing && (
+      {subTab === 'upload' && !items.length && !analyzing && (
         <Card>
           <CardContent className="p-10 flex flex-col items-center text-center gap-2 text-zinc-400">
             <FileImage className="h-9 w-9 stroke-[1.5]" />

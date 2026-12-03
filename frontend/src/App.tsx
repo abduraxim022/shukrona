@@ -313,7 +313,7 @@ export default function App() {
         </div>
       )}
 
-      <header className="shrink-0 z-30 border-b border-zinc-200 dark:border-zinc-800 bg-white/95 dark:bg-zinc-950/90 backdrop-blur-md">
+      <header className="shrink-0 z-30 border-b border-zinc-200/70 dark:border-zinc-800/70 bg-white/85 dark:bg-zinc-950/85 backdrop-blur-md">
         <div className="max-w-5xl mx-auto px-3 sm:px-4 h-14 flex items-center justify-between gap-3">
           <div className="flex items-center gap-2.5 min-w-0">
             <div className="h-8 w-8 rounded-lg bg-zinc-900 text-white dark:bg-zinc-100 dark:text-zinc-900 grid place-items-center shrink-0">
@@ -404,7 +404,7 @@ export default function App() {
         )}
       </main>
 
-      <nav className="shrink-0 z-40 border-t border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-950 pb-[env(safe-area-inset-bottom)]">
+      <nav className="shrink-0 z-40 border-t border-zinc-200/70 dark:border-zinc-800/70 bg-white/90 dark:bg-zinc-950/90 backdrop-blur-md pb-[env(safe-area-inset-bottom)]">
         <div className="max-w-5xl mx-auto grid grid-cols-5 h-14">
           {navItems.map((item) => {
             const Icon = item.icon;
@@ -413,13 +413,16 @@ export default function App() {
               <button
                 key={item.id}
                 onClick={() => setTab(item.id)}
-                className={`flex flex-col items-center justify-center gap-1 text-[11px] font-medium transition-colors cursor-pointer ${
+                className={`relative flex flex-col items-center justify-center gap-1 text-[11px] font-medium transition-colors cursor-pointer ${
                   active
                     ? 'text-zinc-950 dark:text-zinc-50'
                     : 'text-zinc-400 hover:text-zinc-700 dark:text-zinc-500 dark:hover:text-zinc-300'
                 }`}
               >
-                <Icon className={`h-5 w-5 ${active ? 'stroke-[2.25]' : 'stroke-[1.75]'}`} />
+                {active && (
+                  <span className="absolute top-0 h-0.5 w-6 rounded-full bg-zinc-900 dark:bg-zinc-100" />
+                )}
+                <Icon className={`h-[19px] w-[19px] ${active ? 'stroke-[2.2]' : 'stroke-[1.7]'}`} />
                 <span>{item.label}</span>
               </button>
             );
