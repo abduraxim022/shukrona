@@ -10,9 +10,19 @@ export const BUILD_COMMIT = typeof __APP_COMMIT__ === 'string' && __APP_COMMIT__
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    id: '2026-12-03-2318',
+    version: 'v1.29',
+    commit: BUILD_COMMIT,
+    datetime: '2026-12-03 23:18',
+    items: [
+      'PLU maydoni endi sukut (default) bo\'yicha va «dona» tanlanganda yashiriladi — faqat «kg» (tarozi) mahsulotda ko\'rinadi',
+      'PLU kiritishda Bito.uz dagi faqat band bo\'lmagan 5 ta bo\'sh PLU raqami tavsiya qilib ko\'rsatiladi',
+    ],
+  },
+  {
     id: '2026-12-03-2300',
     version: 'v1.28',
-    commit: BUILD_COMMIT,
+    commit: 'baf7ab5',
     datetime: '2026-12-03 23:00',
     items: [
       'Omborda va AI Chatda kategoriyalarning o\'zini ham bosh harfini katta harfga o\'tkazish qo\'shildi (yangi kategoriyalar ham avtomatik katta bosh harf bilan yaratiladi)',

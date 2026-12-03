@@ -3,12 +3,14 @@ import { Camera, X } from 'lucide-react';
 import { apiFetch, fmt } from '../api';
 import type { MetaData, Product } from '../api';
 import { patchCatalogProduct, syncCatalog } from '../catalog';
+import { isKgUnitLabel } from '../lib/utils';
 import { toast } from '../toast';
 import { Button } from './ui/button';
 import { Input } from './ui/input';
 import { SearchSelect } from './ui/search-select';
 import BarcodeScannerModal from './BarcodeScannerModal';
 import PackCalculator from './PackCalculator';
+import PluField from './PluField';
 
 interface Props {
   product: Product | null;
@@ -160,10 +162,13 @@ export default function EditProductModal({ product, meta, onClose, onSaved }: Pr
               }}
             />
           </div>
-          <div>
-            <label className="text-xs font-medium text-zinc-500 dark:text-zinc-400 mb-1 block">PLU kodi</label>
-            <Input value={edPlu} onChange={(e) => setEdPlu(e.target.value)} />
-          </div>
+          {isKgUnitLabel(liveProduct.unit) && (
+            <PluField
+              value={edPlu}
+              onChange={setEdPlu}
+              excludeProductId={liveProduct.id}
+            />
+          )}
           <div>
             <label className="text-xs font-medium text-zinc-500 dark:text-zinc-400 mb-1 block">Shtrix-kod</label>
             <div className="flex gap-2">

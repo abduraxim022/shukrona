@@ -21,20 +21,14 @@ import { Button } from './ui/button';
 import { Card, CardContent } from './ui/card';
 import { Input } from './ui/input';
 import { SearchSelect } from './ui/search-select';
+import { isKgUnitObj, suggestionChipClass } from '../lib/utils';
 import BarcodeScannerModal from './BarcodeScannerModal';
 import PackCalculator from './PackCalculator';
+import PluField from './PluField';
 
 interface Props {
   meta: MetaData;
   onRefreshMeta?: () => Promise<void> | void;
-}
-
-function suggestionChipClass(active: boolean) {
-  return `rounded-md px-2.5 py-1 text-[11px] font-medium leading-tight border cursor-pointer transition-colors ${
-    active
-      ? 'bg-zinc-900 text-white border-zinc-900 shadow-xs dark:bg-zinc-100 dark:text-zinc-900 dark:border-zinc-100'
-      : 'bg-white dark:bg-zinc-900/90 text-zinc-700 dark:text-zinc-200 border-zinc-200/90 dark:border-zinc-700/90 hover:bg-zinc-100 dark:hover:bg-zinc-800'
-  }`;
 }
 
 interface QueuedProduct {
@@ -332,7 +326,7 @@ export default function AddProductTab({ meta, onRefreshMeta }: Props) {
           matched_id: '',
           ai_name: addedName,
           barcode: barcode.trim(),
-          plu: plu.trim(),
+          plu: isKgUnitObj(unitObj) ? plu.trim() : '',
           quantity: qtyNum,
           unit_id: unitId,
           unit_label: unitObj?.short_name || unitObj?.name || 'dona',
@@ -443,7 +437,7 @@ export default function AddProductTab({ meta, onRefreshMeta }: Props) {
       category_id: cur.is_new ? eqCategoryId : cur.category_id,
       category_name: cur.is_new ? (catObj?.name || '') : cur.category_name,
       barcode: cur.is_new ? eqBarcode.trim() : cur.barcode,
-      plu: cur.is_new ? eqPlu.trim() : cur.plu,
+      plu: cur.is_new ? (isKgUnitObj(unitObj) ? eqPlu.trim() : '') : cur.plu,
       quantity: qtyVal,
       purchase_price: costVal,
       selling_price: sellVal,
@@ -557,6 +551,16 @@ export default function AddProductTab({ meta, onRefreshMeta }: Props) {
     });
     return filtered.length ? filtered : meta.units;
   }, [meta.units]);
+
+  const isSelectedKg = useMemo(
+    () => isKgUnitObj(meta.units.find((u) => u.id === unitId)),
+    [meta.units, unitId]
+  );
+
+  const isEditKg = useMemo(
+    () => isKgUnitObj(meta.units.find((u) => u.id === eqUnitId)),
+    [meta.units, eqUnitId]
+  );
 
   const existingCatSuggestions = useMemo(
     () => (!isNew && selectedExisting ? suggestCategoriesForName(selectedExisting.name, meta.categories, 4) : []),
@@ -756,7 +760,10 @@ export default function AddProductTab({ meta, onRefreshMeta }: Props) {
                         <button
                           key={u.id}
                           type="button"
-                          onClick={() => setUnitId(u.id)}
+                          onClick={() => {
+                            setUnitId(u.id);
+                            if (!isKgUnitObj(u)) setPlu('');
+                          }}
                           className={`rounded-lg border text-sm font-medium cursor-pointer transition-colors ${
                             active
                               ? 'bg-zinc-900 text-white border-zinc-900 dark:bg-zinc-100 dark:text-zinc-900 dark:border-zinc-100'
@@ -801,22 +808,23 @@ export default function AddProductTab({ meta, onRefreshMeta }: Props) {
                 </div>
               </div>
 
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
-                <div className="sm:col-span-2">
-                  <label className="text-xs font-medium text-zinc-500 mb-1 block">Shtrix-kod</label>
-                  <div className="flex gap-2">
-                    <Input placeholder="Shtrix-kod raqami..." value={barcode} onChange={(e) => setBarcode(e.target.value)} />
-                    <Button variant="outline" onClick={() => setScanTarget('barcode')}>
-                      <Camera className="h-4 w-4" />
-                      <span className="hidden sm:inline">Skaner</span>
-                    </Button>
-                  </div>
-                </div>
-                <div>
-                  <label className="text-xs font-medium text-zinc-500 mb-1 block">PLU (ixtiyoriy)</label>
-                  <Input placeholder="318" value={plu} onChange={(e) => setPlu(e.target.value)} />
+              <div>
+                <label className="text-xs font-medium text-zinc-500 mb-1 block">Shtrix-kod</label>
+                <div className="flex gap-2">
+                  <Input placeholder="Shtrix-kod raqami..." value={barcode} onChange={(e) => setBarcode(e.target.value)} />
+                  <Button variant="outline" onClick={() => setScanTarget('barcode')}>
+                    <Camera className="h-4 w-4" />
+                    <span className="hidden sm:inline">Skaner</span>
+                  </Button>
                 </div>
               </div>
+              {isSelectedKg && (
+                <PluField
+                  value={plu}
+                  onChange={setPlu}
+                  extraUsed={queue.map((q) => q.plu).filter(Boolean)}
+                />
+              )}
             </>
           )}
 
@@ -1032,7 +1040,10 @@ export default function AddProductTab({ meta, onRefreshMeta }: Props) {
                           <button
                             key={u.id}
                             type="button"
-                            onClick={() => setEqUnitId(u.id)}
+                            onClick={() => {
+                              setEqUnitId(u.id);
+                              if (!isKgUnitObj(u)) setEqPlu('');
+                            }}
                             className={`rounded-lg border text-sm font-medium cursor-pointer transition-colors ${
                               active
                                 ? 'bg-zinc-900 text-white border-zinc-900 dark:bg-zinc-100 dark:text-zinc-900 dark:border-zinc-100'
@@ -1056,21 +1067,25 @@ export default function AddProductTab({ meta, onRefreshMeta }: Props) {
                     />
                   </div>
                 </div>
-                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
-                  <div className="sm:col-span-2">
-                    <label className="text-xs font-medium text-zinc-500 dark:text-zinc-400 mb-1 block">Shtrix-kod</label>
-                    <div className="flex gap-2">
-                      <Input value={eqBarcode} onChange={(e) => setEqBarcode(e.target.value)} />
-                      <Button type="button" variant="outline" size="icon" onClick={() => setScanTarget('editQueue')}>
-                        <Camera className="h-4 w-4" />
-                      </Button>
-                    </div>
-                  </div>
-                  <div>
-                    <label className="text-xs font-medium text-zinc-500 dark:text-zinc-400 mb-1 block">PLU (ixtiyoriy)</label>
-                    <Input value={eqPlu} onChange={(e) => setEqPlu(e.target.value)} />
+                <div>
+                  <label className="text-xs font-medium text-zinc-500 dark:text-zinc-400 mb-1 block">Shtrix-kod</label>
+                  <div className="flex gap-2">
+                    <Input value={eqBarcode} onChange={(e) => setEqBarcode(e.target.value)} />
+                    <Button type="button" variant="outline" size="icon" onClick={() => setScanTarget('editQueue')}>
+                      <Camera className="h-4 w-4" />
+                    </Button>
                   </div>
                 </div>
+                {isEditKg && (
+                  <PluField
+                    value={eqPlu}
+                    onChange={setEqPlu}
+                    extraUsed={queue
+                      .filter((_, j) => j !== editingIdx)
+                      .map((q) => q.plu)
+                      .filter(Boolean)}
+                  />
+                )}
               </>
             ) : (
               <div className="rounded-lg border border-zinc-200 dark:border-zinc-800 bg-zinc-50 dark:bg-zinc-950/60 px-3 py-2 text-xs">

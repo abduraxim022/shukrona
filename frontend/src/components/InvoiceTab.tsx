@@ -30,8 +30,10 @@ import { Button } from './ui/button';
 import { Card, CardContent } from './ui/card';
 import { Input, Select } from './ui/input';
 import { SearchSelect } from './ui/search-select';
+import { suggestionChipClass } from '../lib/utils';
 import BarcodeScannerModal from './BarcodeScannerModal';
 import PackCalculator from './PackCalculator';
+import PluField from './PluField';
 
 interface Props {
   meta: MetaData;
@@ -321,7 +323,7 @@ export default function InvoiceTab({ meta, onRefreshMeta }: Props) {
             matched_id: it.matched_id,
             ai_name: it.ai_name,
             barcode: it.barcode,
-            plu: it.plu,
+            plu: it.is_weight ? it.plu : '',
             quantity: it.quantity,
             unit_id: it.unit_id,
             is_weight: it.is_weight,
@@ -651,11 +653,7 @@ export default function InvoiceTab({ meta, onRefreshMeta }: Props) {
                                   selling_price: it.selling_price > 0 ? it.selling_price : (c.sell || 0),
                                 })
                               }
-                              className={`rounded-md px-2.5 py-1 text-[11px] font-medium leading-tight border cursor-pointer transition-colors max-w-full truncate ${
-                                active
-                                  ? 'bg-zinc-900 text-white border-zinc-900 shadow-xs dark:bg-zinc-100 dark:text-zinc-900 dark:border-zinc-100'
-                                  : 'bg-white dark:bg-zinc-900/90 text-zinc-700 dark:text-zinc-200 border-zinc-200/90 dark:border-zinc-700/90 hover:bg-zinc-100 dark:hover:bg-zinc-800'
-                              }`}
+                              className={`${suggestionChipClass(active)} max-w-full truncate`}
                             >
                               {c.name} ({c.stock} {c.unit})
                             </button>
@@ -805,37 +803,6 @@ export default function InvoiceTab({ meta, onRefreshMeta }: Props) {
                   {it.is_new && (
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                       <div>
-                        <label className="text-xs font-medium text-zinc-500 dark:text-zinc-400 mb-1 block">Shtrix-kod</label>
-                        <div className="flex gap-2">
-                          <Input
-                            placeholder="Shtrix-kod..."
-                            value={it.barcode}
-                            onChange={(e) => updateItem(idx, { barcode: e.target.value })}
-                          />
-                          <Button variant="outline" size="icon" onClick={() => setScanTarget({ idx, mode: 'barcode' })}>
-                            <Camera className="h-4 w-4" />
-                          </Button>
-                        </div>
-                      </div>
-                      <div>
-                        <label className="text-xs font-medium text-zinc-500 dark:text-zinc-400 mb-1 block">PLU (ixtiyoriy)</label>
-                        <Input
-                          placeholder="Bo'sh qoldiring"
-                          value={it.plu}
-                          onChange={(e) => updateItem(idx, { plu: e.target.value })}
-                        />
-                      </div>
-                      <div>
-                        <label className="text-xs font-medium text-zinc-500 dark:text-zinc-400 mb-1 block">Kategoriya</label>
-                        <SearchSelect
-                          value={it.category_id}
-                          onChange={(val) => updateItem(idx, { category_id: val })}
-                          emptyOption={{ value: '', label: 'Kategoriyasiz' }}
-                          options={meta.categories.map((c) => ({ value: c.id, label: c.name }))}
-                          searchPlaceholder="Kategoriya qidirish..."
-                        />
-                      </div>
-                      <div>
                         <label className="text-xs font-medium text-zinc-500 dark:text-zinc-400 mb-1 block">Birlik (dona / kg)</label>
                         <div className="grid grid-cols-2 gap-1.5 h-10">
                           {allowedUnits.map((u) => {
@@ -850,6 +817,7 @@ export default function InvoiceTab({ meta, onRefreshMeta }: Props) {
                                     unit_id: u.id,
                                     unit_label: u.short_name || u.name,
                                     is_weight: isKg,
+                                    ...(isKg ? {} : { plu: '' }),
                                   })
                                 }
                                 className={`rounded-lg border text-xs font-medium cursor-pointer transition-colors ${
@@ -864,6 +832,39 @@ export default function InvoiceTab({ meta, onRefreshMeta }: Props) {
                           })}
                         </div>
                       </div>
+                      <div>
+                        <label className="text-xs font-medium text-zinc-500 dark:text-zinc-400 mb-1 block">Kategoriya</label>
+                        <SearchSelect
+                          value={it.category_id}
+                          onChange={(val) => updateItem(idx, { category_id: val })}
+                          emptyOption={{ value: '', label: 'Kategoriyasiz' }}
+                          options={meta.categories.map((c) => ({ value: c.id, label: c.name }))}
+                          searchPlaceholder="Kategoriya qidirish..."
+                        />
+                      </div>
+                      <div className={it.is_weight ? '' : 'sm:col-span-2'}>
+                        <label className="text-xs font-medium text-zinc-500 dark:text-zinc-400 mb-1 block">Shtrix-kod</label>
+                        <div className="flex gap-2">
+                          <Input
+                            placeholder="Shtrix-kod..."
+                            value={it.barcode}
+                            onChange={(e) => updateItem(idx, { barcode: e.target.value })}
+                          />
+                          <Button variant="outline" size="icon" onClick={() => setScanTarget({ idx, mode: 'barcode' })}>
+                            <Camera className="h-4 w-4" />
+                          </Button>
+                        </div>
+                      </div>
+                      {it.is_weight && (
+                        <PluField
+                          value={it.plu}
+                          onChange={(val) => updateItem(idx, { plu: val })}
+                          extraUsed={items
+                            .filter((x, j) => j !== idx && x.is_new && x.is_weight)
+                            .map((x) => x.plu)
+                            .filter(Boolean)}
+                        />
+                      )}
                     </div>
                   )}
                 </CardContent>

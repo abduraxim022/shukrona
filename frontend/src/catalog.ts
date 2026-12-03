@@ -460,6 +460,46 @@ export function searchCatalogLocal(query: string, limit = 30): Product[] {
   return scored.slice(0, limit).map((x) => x.p);
 }
 
+export function findCatalogPluLocal(plu: string, excludeProductId = ''): Product | null {
+  const clean = String(plu || '').trim();
+  if (!clean) return null;
+  for (const item of catalogItems) {
+    if (excludeProductId && item.p.id === excludeProductId) continue;
+    if ((item.p.plu || '').trim() === clean) return item.p;
+  }
+  return null;
+}
+
+export function getFreePlusLocal(count = 5, extraUsed: string[] = [], excludeProductId = ''): string[] {
+  const used = new Set<number>();
+  let maxUsed = 0;
+  for (const item of catalogItems) {
+    if (excludeProductId && item.p.id === excludeProductId) continue;
+    const pl = (item.p.plu || '').trim();
+    if (/^\d+$/.test(pl)) {
+      const n = Number(pl);
+      used.add(n);
+      if (n > maxUsed) maxUsed = n;
+    }
+  }
+  for (const raw of extraUsed) {
+    const s = String(raw || '').trim();
+    if (/^\d+$/.test(s)) {
+      const n = Number(s);
+      used.add(n);
+      if (n > maxUsed) maxUsed = n;
+    }
+  }
+  const free: string[] = [];
+  for (let n = 1; n <= Math.max(5000, maxUsed + count + 50); n++) {
+    if (!used.has(n)) {
+      free.push(String(n));
+      if (free.length >= count) break;
+    }
+  }
+  return free;
+}
+
 export function getCatalogStatus(): CatalogStatus {
   return {
     count: catalogItems.length,

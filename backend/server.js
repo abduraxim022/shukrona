@@ -240,6 +240,7 @@ app.get('/api/products/search', requireAuth, async (req, res) => {
   }
 });
 
+
 app.get('/api/products/by-barcode', requireAuth, async (req, res) => {
   try {
     const code = String(req.query.code || '').trim();
@@ -278,6 +279,7 @@ app.get('/api/products/by-category', requireAuth, async (req, res) => {
   }
 });
 
+
 app.get('/api/products/by-supplier', requireAuth, async (req, res) => {
   try {
     const sid = String(req.query.supplier_id || '');
@@ -301,6 +303,7 @@ app.get('/api/products/by-supplier', requireAuth, async (req, res) => {
   }
 });
 
+
 app.get('/api/products/plu', requireAuth, async (req, res) => {
   try {
     const [{ whNames, catMap, supMap }, items] = await Promise.all([
@@ -323,6 +326,27 @@ app.get('/api/products/plu', requireAuth, async (req, res) => {
       )
     );
     res.json({ items: enriched });
+  } catch (e) {
+    res.status(500).json({ detail: e.message });
+  }
+});
+
+
+app.get('/api/products/free-plus', requireAuth, async (req, res) => {
+  try {
+    const limit = Math.min(20, Math.max(1, Number(req.query.limit || 5)));
+    const force = req.query.force === '1';
+    const extraExcluded = new Set(
+      String(req.query.exclude || '')
+        .split(',')
+        .map((s) => s.trim())
+        .filter((s) => /^\d+$/.test(s))
+        .map(Number)
+    );
+    const all = await bito.getAllProductsCached(force);
+    const { usedMap, maxUsed } = bito.collectUsedPlus(all);
+    const free = bito.findFreePluNumbers(usedMap, maxUsed, { count: limit, extraExcluded });
+    res.json({ free, used_count: usedMap.size });
   } catch (e) {
     res.status(500).json({ detail: e.message });
   }
@@ -988,30 +1012,20 @@ async function handleSingleChatAction(intent, { text, reqBody, whNames, catMap, 
     const found = pq ? await bito.findByName(pq) : (reqBody?.last_product ? await bito.findByName(reqBody.last_product.name) : null);
     if (!found) return { reply: `"${pq}" topilmadi.` };
     const all = await bito.getAllProductsCached();
-    const usedMap = new Map();
-    let maxUsed = 0;
-    for (const p of all) {
-      const pl = bito.extractPlu(p);
-      if (/^\d+$/.test(pl)) {
-        const num = Number(pl);
-        usedMap.set(num, p.name || '');
-        if (num > maxUsed) maxUsed = num;
-      }
-    }
+    const { usedMap, maxUsed } = bito.collectUsedPlus(all);
     let newPlu = String(intent.new_plu || '').trim();
     let note = '';
     if (action === 'assign_free_plu') {
       const hasRange = intent.min_plu !== null && intent.min_plu !== undefined;
       const lo = hasRange ? Number(intent.min_plu) : 1;
-      const hi = intent.max_plu != null ? Number(intent.max_plu) : Math.max(lo + 5000, maxUsed + 50);
-      const freeList = [];
-      for (let n = Math.min(lo, hi); n <= Math.max(lo, hi); n++) {
-        if (!usedMap.has(n) && !reservedPlus.has(n)) {
-          freeList.push(n);
-          if (freeList.length >= 5) break;
-        }
-      }
-      if (!freeList.length) return { reply: `${lo}-${hi} oralig'ida bo'sh PLU yo'q.` };
+      const hi = intent.max_plu != null ? Number(intent.max_plu) : null;
+      const freeList = bito.findFreePluNumbers(usedMap, maxUsed, {
+        count: 5,
+        minPlu: lo,
+        maxPlu: hi,
+        extraExcluded: reservedPlus,
+      });
+      if (!freeList.length) return { reply: `${lo}-${hi ?? 'max'} oralig'ida bo'sh PLU yo'q.` };
       reservedPlus.add(freeList[0]);
       newPlu = String(freeList[0]);
       note = `\nTahlil: ${usedMap.size} ta PLU band. Bo'sh PLU lar: ${freeList.join(', ')}\nTavsiya: ${newPlu}`;

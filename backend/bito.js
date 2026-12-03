@@ -796,6 +796,37 @@ export async function findPluProducts({ query = '', limit = 60, latest = false, 
   return all.filter((it) => normSearch(it.name || '').includes(qn) || extractPlu(it).includes(q)).slice(0, limit);
 }
 
+export function collectUsedPlus(allProducts) {
+  const usedMap = new Map();
+  let maxUsed = 0;
+  for (const p of allProducts || []) {
+    const pl = extractPlu(p);
+    if (/^\d+$/.test(pl)) {
+      const num = Number(pl);
+      usedMap.set(num, p.name || '');
+      if (num > maxUsed) maxUsed = num;
+    }
+  }
+  return { usedMap, maxUsed };
+}
+
+export function findFreePluNumbers(
+  usedMap,
+  maxUsed,
+  { count = 5, minPlu = 1, maxPlu = null, extraExcluded = null } = {}
+) {
+  const lo = Math.min(minPlu, maxPlu ?? minPlu);
+  const hi = maxPlu !== null ? Math.max(minPlu, maxPlu) : Math.max(lo + 5000, maxUsed + count + 50);
+  const free = [];
+  for (let n = lo; n <= hi; n++) {
+    if (!usedMap.has(n) && !(extraExcluded && extraExcluded.has(n))) {
+      free.push(n);
+      if (free.length >= count) break;
+    }
+  }
+  return free;
+}
+
 export async function getProductsByCategory(catId, limit = 1000) {
   try {
     const perPage = Math.min(limit, 200);
