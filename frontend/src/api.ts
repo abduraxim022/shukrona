@@ -64,9 +64,13 @@ export interface ChatConfirm {
 }
 
 export interface ChatAddDraft {
+  is_new?: boolean;
   product_id: string;
   name: string;
   unit: string;
+  unit_id?: string;
+  barcode?: string;
+  plu?: string;
   qty: number;
   cost: number;
   sell: number;
@@ -75,6 +79,7 @@ export interface ChatAddDraft {
   cat_id: string;
   cat_name: string;
   missing: {
+    qty?: boolean;
     cost: boolean;
     sell: boolean;
     supplier: boolean;

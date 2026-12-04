@@ -120,11 +120,11 @@ Amal turlari:
 1) PLU so'rash/oraliq: {"action": "check_plu", "query": "...", "min_plu": null, "max_plu": null}
 2) Eng oxirgi PLU lar: {"action": "latest_plu", "count": 20}
 3) Qoldiq/narx so'rash: {"action": "check_stock", "query": "..."}
-4) Omborga qo'shish ("non 1 ta qosh", "nonga 1 ta qosh taminotchi novvoy", "retro chupa chups 15 dona keldi 2200 dan sotish 3000 ichimliklar", "pampers 57000 keldi ichida 50 ta dona"): {"action": "add_stock", "product_query": "...", "supplier_query": "", "category_query": "", "quantity": 10, "purchase_price": null, "selling_price": null}
-   (Eslatma: agar pachka/quti narxi va ichida nechta dona borligi aytilsa — masalan "57000 keldi ichida 50 ta", 1 dona kelish narxini hisoblang: purchase_price = 57000 / 50 = 1140, quantity = jami dona soni!)
+4) Omborga qo'shish ("non 1 ta qosh", "nonga 1 ta qosh taminotchi novvoy", "retro chupa chups 15 dona keldi 2200 dan sotish 3000 ichimliklar", "pampers 57000 keldi ichida 50 ta dona", "non qosh"): {"action": "add_stock", "product_query": "...", "supplier_query": "", "category_query": "", "quantity": 0, "purchase_price": null, "selling_price": null}
+   (Eslatma: agar pachka/quti narxi va ichida nechta dona borligi aytilsa — masalan "57000 keldi ichida 50 ta", 1 dona kelish narxini hisoblang: purchase_price = 57000 / 50 = 1140, quantity = jami dona soni! Agar miqdor aytilmasa -> quantity: 0 qoldiring.)
 5) Qoldiqni tahrirlash / kamaytirish / ayirish ("omborda 7 bor 5 ta qil", "pepsi qoldigini 5 ga tushir", "olmadan 3 kg ayir/chiqim qil"): {"action": "adjust_stock", "product_query": "...", "target_stock": 5, "delta": null}
    (Eslatma: agar aniq yangi son aytilsa masalan "5 ta qil" -> target_stock: 5, delta: null; agar ayirish/kamaytirish miqdori aytilsa masalan "3 kg ayir/olib tashla" -> target_stock: null, delta: -3!)
-6) Yangi mahsulot yaratish ("yangi tovar qosh: Mars 50gr 20 dona kelish 6000 sotish 8000"): {"action": "create_product", "name": "...", "unit": "dona | kg", "quantity": 0, "purchase_price": 0, "selling_price": 0, "barcode": "", "plu": "", "category_query": ""}
+6) Yangi mahsulot yaratish ("yangi tovar qosh: Mars 50gr 20 dona kelish 6000 sotish 8000", "yangi mahsulot Olma"): {"action": "create_product", "name": "...", "unit": "dona | kg", "quantity": 0, "purchase_price": 0, "selling_price": 0, "barcode": "", "plu": "", "category_query": "", "supplier_query": ""}
 7) Mahsulot nomini o'zgartirish: {"action": "rename_product", "product_query": "...", "new_name": "..."}
 8) Aniq raqam bilan PLU o'zgartirish ("olma plu sini 318 qil", "shunga plu 450 qoy"): {"action": "update_plu", "product_query": "...", "new_plu": "318"}
 9) Shtrix-kodni o'zgartirish ("shuning shtrix kodini 47800... qil"): {"action": "update_barcode", "product_query": "...", "new_barcode": "..."}

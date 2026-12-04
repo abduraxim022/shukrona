@@ -945,10 +945,9 @@ async function handleSingleChatAction(intent, { text, reqBody, whNames, catMap, 
 
   if (action === 'add_stock') {
     const pq = (intent.product_query || '').trim();
-    const qty = Number(intent.quantity || 0);
-    if (qty <= 0) return { reply: pq ? `"${pq}" uchun nechta qo'shish kerakligini yozing.` : "Nechta qo'shish kerakligini yozing." };
+    const qty = Math.max(0, Number(intent.quantity || 0));
     const found = pq ? await bito.findByName(pq) : (reqBody?.last_product ? await bito.findByName(reqBody.last_product.name) : null);
-    if (!found) return { reply: `"${pq}" topilmadi.` };
+    if (!found) return { reply: `"${pq || 'mahsulot'}" topilmadi.` };
     const pid = found._id || found.id;
     const det = await bito.getProductPricesAndSupplier(pid, false, true);
     const hasCost = intent.purchase_price !== null && intent.purchase_price !== undefined;
@@ -968,24 +967,16 @@ async function handleSingleChatAction(intent, { text, reqBody, whNames, catMap, 
       if (mc) { catId = mc._id || mc.id; catName = mc.name; hasCategory = true; }
     }
 
-    if (hasCost && hasSell && hasSupplier && hasCategory) {
-      pendingChat.set(cid, { action: 'add_stock', productId: pid, name: found.name, qty, cost, sell, supId, catId });
-      return {
-        reply: 'Tasdiqlang:',
-        confirm: {
-          id: cid,
-          title: `Omborga qo'shish: ${found.name}`,
-          details: `${found.name}\nMiqdor: +${qty} ${bito.extractUnitName(found)}\nKelish: ${cost.toLocaleString()} so'm | Sotish: ${sell.toLocaleString()} so'm\nJami: ${(qty * cost).toLocaleString()} so'm\nTaminotchi: ${supName}\nKategoriya: ${catName || 'Kategoriyasiz'}`,
-        },
-      };
-    }
-
+    const unitLabel = bito.extractUnitName(found);
     return {
-      reply: `${found.name} (+${qty} ${bito.extractUnitName(found)}) uchun ma'lumotlarni tekshiring:`,
+      reply: qty > 0
+        ? `${found.name} (+${qty} ${unitLabel}) uchun ma'lumotlarni tekshiring:`
+        : `${found.name} uchun miqdorni kiriting:`,
       add_draft: {
+        is_new: false,
         product_id: pid,
         name: found.name,
-        unit: bito.extractUnitName(found),
+        unit: unitLabel,
         qty,
         cost,
         sell,
@@ -993,7 +984,13 @@ async function handleSingleChatAction(intent, { text, reqBody, whNames, catMap, 
         sup_name: supName,
         cat_id: catId,
         cat_name: catName || catMap[catId] || 'Kategoriyasiz',
-        missing: { cost: !hasCost, sell: !hasSell, supplier: !hasSupplier, category: !hasCategory },
+        missing: {
+          qty: qty <= 0,
+          cost: !hasCost,
+          sell: !hasSell,
+          supplier: !hasSupplier,
+          category: !hasCategory,
+        },
       },
     };
   }
@@ -1169,8 +1166,9 @@ async function handleSingleChatAction(intent, { text, reqBody, whNames, catMap, 
   }
 
   if (action === 'create_product') {
-    const pname = bito.toLatin(intent.name || '').trim();
-    if (pname.length < 2) return { reply: 'Yangi mahsulot nomini kiriting.' };
+    const rawName = bito.toLatin(intent.name || '').trim();
+    if (rawName.length < 2) return { reply: 'Yangi mahsulot nomini kiriting.' };
+    const pname = rawName[0].toUpperCase() + rawName.slice(1);
     const allowedUnits = await bito.getAllowedUnits();
     const uRaw = String(intent.unit || 'dona').toLowerCase();
     const isKg = uRaw.includes('kg') || uRaw.includes('kilogram');
@@ -1178,33 +1176,43 @@ async function handleSingleChatAction(intent, { text, reqBody, whNames, catMap, 
     const cat = (intent.category_query || '').trim()
       ? bito.matchCategory(intent.category_query, await bito.getCategories())
       : null;
+    let supId = 'none', supName = 'Taminotchisiz', hasSupplier = false;
+    if ((intent.supplier_query || '').trim()) {
+      const ms = bito.matchSupplierByQuery(intent.supplier_query, await bito.getSuppliers());
+      if (ms) { supId = ms._id || ms.id; supName = ms.name; hasSupplier = true; }
+    }
     const qty = Math.max(0, Number(intent.quantity || 0));
     const cost = Math.max(0, Number(intent.purchase_price || 0));
     const sell = Math.max(0, Number(intent.selling_price || 0));
     const barcode = String(intent.barcode || '').trim();
-    const plu = String(intent.plu || '').trim();
-    pendingChat.set(cid, {
-      action: 'create_product',
-      name: pname,
-      unitId: unitObj?._id || unitObj?.id || '',
-      unitLabel: unitObj?.short_name || unitObj?.name || 'dona',
-      catId: cat ? (cat._id || cat.id) : null,
-      catName: cat?.name || 'Kategoriyasiz',
-      qty,
-      cost,
-      sell,
-      barcode,
-      plu,
-    });
-    const details = [
-      `Nomi: ${pname}`,
-      `Birlik: ${unitObj?.name || 'dona'} | Kategoriya: ${cat?.name || 'Kategoriyasiz'}`,
-      qty > 0 ? `Boshlang'ich kirim: ${qty} ${unitObj?.short_name || 'dona'}` : "Miqdor: 0 (qo'shilmaydi)",
-      `Kelish: ${fmtMoney(cost)} so'm | Sotish: ${fmtMoney(sell)} so'm`,
-      ...(barcode ? [`Shtrix-kod: ${barcode}`] : []),
-      ...(plu ? [`PLU: ${plu}`] : []),
-    ].join('\n');
-    return { reply: 'Tasdiqlang:', confirm: { id: cid, title: 'Yangi mahsulot yaratish', details } };
+    const plu = isKg ? String(intent.plu || '').trim() : '';
+    const unitLabel = unitObj?.short_name || unitObj?.name || 'dona';
+    return {
+      reply: `Yangi mahsulot "${pname}" uchun ma'lumotlarni tekshiring:`,
+      add_draft: {
+        is_new: true,
+        product_id: '',
+        name: pname,
+        unit: unitLabel,
+        unit_id: unitObj?._id || unitObj?.id || '',
+        barcode,
+        plu,
+        qty,
+        cost,
+        sell,
+        sup_id: supId,
+        sup_name: supName,
+        cat_id: cat ? (cat._id || cat.id) : '',
+        cat_name: cat?.name || 'Kategoriyasiz',
+        missing: {
+          qty: qty <= 0,
+          cost: cost <= 0,
+          sell: sell <= 0,
+          supplier: !hasSupplier,
+          category: !cat,
+        },
+      },
+    };
   }
 
   if (action === 'update_barcode') {
@@ -1343,21 +1351,72 @@ app.post('/api/chat/confirm', requireAuth, async (req, res) => {
   try {
     if (req.body?.direct_add) {
       const d = req.body.direct_add;
+      const qty = Number(d.qty || 0);
+      const cost = Math.max(0, Number(d.cost || 0));
+      const sell = Math.max(0, Number(d.sell || 0));
+      const sid = !d.sup_id || d.sup_id === 'none' ? '' : d.sup_id;
+
+      if (d.is_new) {
+        const cleanName = String(d.name || '').trim();
+        if (cleanName.length < 2) {
+          return res.status(400).json({ detail: 'Yangi mahsulot nomini kiriting.' });
+        }
+        let unitId = d.unit_id || '';
+        if (!unitId) {
+          const allowed = await bito.getAllowedUnits();
+          const uLow = String(d.unit || 'dona').toLowerCase();
+          const isKg = uLow.includes('kg') || uLow.includes('kilogram');
+          const uObj = allowed.find((u) => (isKg ? bito.normSearch(u.name) === 'kg' : bito.normSearch(u.name) === 'dona')) || allowed[0];
+          unitId = uObj?._id || uObj?.id || '';
+        }
+        const isKgUnit = String(d.unit || '').toLowerCase().includes('kg');
+        const created = await bito.createProduct({
+          name: cleanName,
+          barcode: String(d.barcode || '').trim(),
+          unitId,
+          purchasePrice: cost,
+          sellingPrice: sell,
+          categoryId: d.cat_id || null,
+          plu: isKgUnit ? String(d.plu || '').trim() : '',
+        });
+        const pid = created._id || created.id || '';
+        if (!pid) return res.status(500).json({ detail: 'Bito mahsulot ID sini qaytarmadi' });
+        if (qty > 0) {
+          await bito.createPurchase({
+            items: [{ product_id: pid, amount: qty, cost, selling_price: sell }],
+            supplierId: sid,
+            note: '0709 mbt',
+          });
+        }
+        const updated_products = await buildUpdatedProducts([pid]);
+        const finalName = updated_products[0]?.name || created.name || cleanName;
+        const replyMsg = qty > 0
+          ? `Yangi mahsulot yaratildi va +${qty} ${d.unit || 'dona'} qo'shildi: ${finalName}`
+          : `Yangi mahsulot yaratildi: ${finalName}`;
+        return res.json({ ok: true, reply: replyMsg, updated_products, catalog_version: bito.getCatalogVersion() });
+      }
+
+      if (!d.product_id) {
+        return res.status(400).json({ detail: 'Mahsulot ID topilmadi.' });
+      }
+      if (!Number.isFinite(qty) || qty <= 0) {
+        return res.status(400).json({ detail: "Miqdor 0 dan katta bo'lishi kerak." });
+      }
       if (d.cat_id) {
         await bito.updateProduct(d.product_id, { newCategoryId: d.cat_id }).catch(() => {});
       }
       await bito.createPurchase({
         items: [{
           product_id: d.product_id,
-          amount: Number(d.qty || 1),
-          cost: Number(d.cost || 0),
-          selling_price: Number(d.sell || 0),
+          amount: qty,
+          cost,
+          selling_price: sell,
         }],
-        supplierId: !d.sup_id || d.sup_id === 'none' ? '' : d.sup_id,
+        supplierId: sid,
         note: '0709 mbt',
       });
       const updated_products = await buildUpdatedProducts([d.product_id]);
-      return res.json({ ok: true, reply: `${d.name} ga +${d.qty} qo'shildi.`, updated_products, catalog_version: bito.getCatalogVersion() });
+      return res.json({ ok: true, reply: `${d.name} ga +${qty} ${d.unit || ''} qo'shildi.`.trim(), updated_products, catalog_version: bito.getCatalogVersion() });
     }
 
     const p = pendingChat.get(req.body?.confirm_id);

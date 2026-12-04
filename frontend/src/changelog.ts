@@ -10,9 +10,19 @@ export const BUILD_COMMIT = typeof __APP_COMMIT__ === 'string' && __APP_COMMIT__
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    id: '2026-12-04-1137',
+    version: 'v1.31',
+    commit: BUILD_COMMIT,
+    datetime: '2026-12-04 11:37',
+    items: [
+      'Yangi mahsulot qo\'shilganda va kirim qilinganda miqdor hamda kelish narxi Bito kechikishi sababli 0 ga tushib yoki ko\'rinmay qolishi tuzatildi (write-overlay himoyasi, tannarx narxini kirim bilan birga yuborish va per-mahsulot narx tekshiruvi qo\'shildi)',
+      'AI Chatbotda mahsulot qo\'shish va yangi mahsulot yaratish kartochkalarida miqdorni qo\'lda kiritish/tahrirlash, birlik (dona/kg) va kg bo\'lsa bo\'sh PLU tanlash qo\'shildi',
+    ],
+  },
+  {
     id: '2026-12-03-2352',
     version: 'v1.30',
-    commit: BUILD_COMMIT,
+    commit: '400cc2c',
     datetime: '2026-12-03 23:52',
     items: [
       'Bo\'sh PLU tavsiyalari Bito API yashirgan eski PLU lar (25, 33, 105...) o\'rniga to\'g\'ridan-to\'g\'ri oxirgi ketma-ket raqamdan keyingi haqiqiy bo\'sh PLU larni (408, 409, 410, 411, 412...) ko\'rsatadigan qilib tuzatildi',

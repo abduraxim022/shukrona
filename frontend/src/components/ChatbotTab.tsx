@@ -27,11 +27,13 @@ import type {
   SalesReport,
 } from '../api';
 import { mergeCatalogProducts, removeCatalogProduct, syncCatalog } from '../catalog';
+import { isKgUnitObj } from '../lib/utils';
 import { toast } from '../toast';
 import { Badge } from './ui/badge';
 import { Button } from './ui/button';
 import { Input } from './ui/input';
 import { SearchSelect } from './ui/search-select';
+import PluField from './PluField';
 
 interface Props {
   meta: MetaData;
@@ -417,14 +419,22 @@ export default function ChatbotTab({ meta, onOpenDashboard, onRefreshMeta }: Pro
     );
   }
 
-  async function submitDraft(msgIdx: number, draftIdx: number, approve: boolean) {
+  async function submitDraft(msgIdx: number, draftIdx: number, approve: boolean): Promise<boolean> {
     const m = messages[msgIdx];
     const list = m?.add_drafts || (m?.add_draft ? [m.add_draft] : []);
     const draft = list[draftIdx];
-    if (!draft) return;
+    if (!draft) return false;
     if (!approve) {
       updateDraft(msgIdx, draftIdx, { resolved: 'Bekor qilindi.' });
-      return;
+      return true;
+    }
+    if (draft.is_new && !draft.name.trim()) {
+      toast.error('Nom kiritilmadi', 'Yangi mahsulot nomini kiriting.');
+      return false;
+    }
+    if (!draft.is_new && (!Number.isFinite(Number(draft.qty)) || Number(draft.qty) <= 0)) {
+      toast.error('Miqdor kiritilmadi', `"${draft.name}" uchun miqdorni 0 dan katta kiriting.`);
+      return false;
     }
     const key = `draft-${msgIdx}-${draftIdx}`;
     setBusyKey(key);
@@ -441,10 +451,20 @@ export default function ChatbotTab({ meta, onOpenDashboard, onRefreshMeta }: Pro
       toast.success("Qo'shildi", res.reply);
       if (res.updated_products?.length) mergeCatalogProducts(res.updated_products, res.catalog_version);
       syncCatalog(false);
+      return true;
     } catch (e: any) {
       toast.error('Xato yuz berdi', e.message);
+      return false;
     } finally {
       setBusyKey(null);
+    }
+  }
+
+  async function submitAllDrafts(msgIdx: number, list: ChatAddDraft[]) {
+    for (let dIdx = 0; dIdx < list.length; dIdx++) {
+      if (list[dIdx].resolved) continue;
+      const ok = await submitDraft(msgIdx, dIdx, true);
+      if (!ok) break;
     }
   }
 
@@ -575,15 +595,46 @@ export default function ChatbotTab({ meta, onOpenDashboard, onRefreshMeta }: Pro
                 </div>
               )}
 
-              {/* Interactive partial/missing fields wizards for add_stock (supports 1 or multiple) */}
+              {/* Interactive partial/missing fields wizards for add_stock & create_product (supports 1 or multiple) */}
               {draftList.length > 0 && (
                 <div className="mt-2.5 flex flex-col gap-2.5">
+                  {draftList.filter((d) => !d.resolved).length >= 2 && (
+                    <div className="flex justify-end">
+                      <Button
+                        variant="outline"
+                        size="sm"
+                        className="h-7 text-xs"
+                        disabled={busyKey !== null}
+                        onClick={() => submitAllDrafts(idx, draftList)}
+                      >
+                        <CheckCheck className="h-3.5 w-3.5" />
+                        <span>Barchasini tasdiqlash ({draftList.filter((d) => !d.resolved).length})</span>
+                      </Button>
+                    </div>
+                  )}
                   {draftList.map((draft, dIdx) => {
                     const isDraftBusy = busyKey === `draft-${idx}-${dIdx}`;
+                    const isNewDraft = Boolean(draft.is_new);
+                    const allowedUnits = meta.units.filter((u) => {
+                      const n = u.name.toLowerCase();
+                      const s = u.short_name.toLowerCase();
+                      return n === 'dona' || s === 'dona' || n === 'kg' || s === 'kg';
+                    });
+                    const unitOptions = allowedUnits.length ? allowedUnits : meta.units.slice(0, 2);
+                    const selectedUnitObj = unitOptions.find(
+                      (u) => u.id === draft.unit_id || (u.short_name || u.name).toLowerCase() === (draft.unit || '').toLowerCase()
+                    );
+                    const isKgDraft = selectedUnitObj
+                      ? isKgUnitObj(selectedUnitObj)
+                      : String(draft.unit || '').toLowerCase().includes('kg');
+
                     return (
                       <div key={dIdx} className="rounded-lg border border-zinc-200 dark:border-zinc-800 bg-zinc-50 dark:bg-zinc-950/60 p-3 text-zinc-900 dark:text-zinc-100 flex flex-col gap-2.5">
                         <div className="flex flex-wrap gap-1">
-                          <Badge variant="success">{draft.name} (+{draft.qty} {draft.unit})</Badge>
+                          {isNewDraft && <Badge variant="default">Yangi mahsulot</Badge>}
+                          <Badge variant="success">
+                            {draft.name} ({draft.qty > 0 ? `+${draft.qty}` : '0'} {draft.unit})
+                          </Badge>
                           {!draft.missing.supplier && (
                             <Badge variant="outline">Taminotchi: {draft.sup_name}</Badge>
                           )}
@@ -596,6 +647,83 @@ export default function ChatbotTab({ meta, onOpenDashboard, onRefreshMeta }: Pro
                           <div className="text-xs font-semibold text-emerald-700 dark:text-emerald-400">{draft.resolved}</div>
                         ) : (
                           <>
+                            {isNewDraft && (
+                              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                                <div>
+                                  <span className="block text-xs font-medium text-zinc-600 dark:text-zinc-400 mb-1">Mahsulot nomi</span>
+                                  <Input
+                                    value={draft.name}
+                                    placeholder="Mahsulot nomi..."
+                                    onChange={(e) => updateDraft(idx, dIdx, { name: e.target.value })}
+                                  />
+                                </div>
+                                {unitOptions.length > 0 && (
+                                  <div>
+                                    <span className="block text-xs font-medium text-zinc-600 dark:text-zinc-400 mb-1">Birlik</span>
+                                    <div className="flex gap-1.5">
+                                      {unitOptions.map((u) => {
+                                        const label = u.short_name || u.name;
+                                        const active = selectedUnitObj ? selectedUnitObj.id === u.id : label.toLowerCase() === draft.unit.toLowerCase();
+                                        return (
+                                          <Button
+                                            key={u.id}
+                                            type="button"
+                                            size="sm"
+                                            variant={active ? 'default' : 'outline'}
+                                            className="flex-1 h-9"
+                                            onClick={() => updateDraft(idx, dIdx, {
+                                              unit_id: u.id,
+                                              unit: label,
+                                              plu: isKgUnitObj(u) ? (draft.plu || '') : '',
+                                            })}
+                                          >
+                                            {label}
+                                          </Button>
+                                        );
+                                      })}
+                                    </div>
+                                  </div>
+                                )}
+                              </div>
+                            )}
+
+                            {isNewDraft && isKgDraft && (
+                              <PluField
+                                value={draft.plu || ''}
+                                extraUsed={draftList.filter((_, j) => j !== dIdx).map((d) => d.plu || '').filter(Boolean)}
+                                onChange={(val) => updateDraft(idx, dIdx, { plu: val })}
+                              />
+                            )}
+
+                            <div>
+                              <div className="flex items-center justify-between mb-1">
+                                <span className="text-xs font-medium text-zinc-600 dark:text-zinc-400">
+                                  {isNewDraft ? `Boshlang'ich miqdor (${draft.unit})` : `Miqdor (${draft.unit})`}
+                                </span>
+                                {!isNewDraft && draft.qty <= 0 && (
+                                  <span className="text-[11px] font-medium text-amber-600 dark:text-amber-400">Majburiy</span>
+                                )}
+                              </div>
+                              <Input
+                                type="number"
+                                inputMode="decimal"
+                                step="any"
+                                min="0"
+                                placeholder={isNewDraft ? '0 (ixtiyoriy)' : 'Miqdorni kiriting...'}
+                                value={draft.qty > 0 ? draft.qty : ''}
+                                onChange={(e) => {
+                                  const raw = e.target.value;
+                                  updateDraft(idx, dIdx, { qty: raw === '' ? 0 : Math.max(0, parseFloat(raw) || 0) });
+                                }}
+                              />
+                            </div>
+
+                            {!draft.missing.cost && draft.cost > 0 && (
+                              <div className="text-xs text-zinc-500 dark:text-zinc-400 flex items-center justify-between">
+                                <span>Kelish narxi:</span>
+                                <span className="font-medium text-zinc-900 dark:text-zinc-100">{fmt(draft.cost)} so'm</span>
+                              </div>
+                            )}
                             {draft.missing.cost && (
                               <div>
                                 <div className="flex items-center justify-between mb-1">
@@ -610,6 +738,8 @@ export default function ChatbotTab({ meta, onOpenDashboard, onRefreshMeta }: Pro
                                 </div>
                                 <Input
                                   type="number"
+                                  inputMode="decimal"
+                                  step="any"
                                   placeholder="Narxni kiriting..."
                                   value={draft.cost || ''}
                                   onChange={(e) => updateDraft(idx, dIdx, { cost: e.target.value === '' ? 0 : (parseFloat(e.target.value) || 0) })}
@@ -624,6 +754,12 @@ export default function ChatbotTab({ meta, onOpenDashboard, onRefreshMeta }: Pro
                               </div>
                             )}
 
+                            {!draft.missing.sell && draft.sell > 0 && (
+                              <div className="text-xs text-zinc-500 dark:text-zinc-400 flex items-center justify-between">
+                                <span>Sotish narxi:</span>
+                                <span className="font-medium text-zinc-900 dark:text-zinc-100">{fmt(draft.sell)} so'm</span>
+                              </div>
+                            )}
                             {draft.missing.sell && (
                               <div className="flex flex-col gap-1.5">
                                 <div className="flex items-center justify-between">
@@ -638,6 +774,8 @@ export default function ChatbotTab({ meta, onOpenDashboard, onRefreshMeta }: Pro
                                 </div>
                                 <Input
                                   type="number"
+                                  inputMode="decimal"
+                                  step="any"
                                   placeholder="Narxni kiriting..."
                                   value={draft.sell || ''}
                                   onChange={(e) => updateDraft(idx, dIdx, { sell: e.target.value === '' ? 0 : (parseFloat(e.target.value) || 0) })}

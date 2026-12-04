@@ -215,15 +215,90 @@ let allPricesMap = new Map(); // pid -> { cost, sell }
 let allPricesTs = 0;
 let allPricesComplete = false;
 let allPricesFetchPromise = null;
+const WRITE_OVERLAY_TTL_MS = 35_000;
+const recentWriteOverlay = new Map();
 const serverBootId = Date.now().toString(36);
 let catalogSeq = 1;
+
+function getWriteOverlay(productId) {
+  if (!productId) return null;
+  const ov = recentWriteOverlay.get(productId);
+  if (!ov) return null;
+  if (Date.now() > ov.expiresAt) {
+    recentWriteOverlay.delete(productId);
+    return null;
+  }
+  return ov;
+}
+
+function recordWriteOverlay(productId, patch = {}) {
+  if (!productId) return null;
+  const prev = getWriteOverlay(productId) || {};
+  const next = { ...prev, ...patch, expiresAt: Date.now() + WRITE_OVERLAY_TTL_MS };
+  recentWriteOverlay.set(productId, next);
+  return next;
+}
+
+function setProductMainWarehouseStock(prod, targetTotal) {
+  if (!prod || !Number.isFinite(targetTotal)) return;
+  const amt = Math.max(0, Math.round(targetTotal * 1000) / 1000);
+  if (WAREHOUSE_ID) {
+    if (!prod._warehouses || typeof prod._warehouses !== 'object' || Array.isArray(prod._warehouses)) {
+      prod._warehouses = {};
+    }
+    const otherSum = Object.entries(prod._warehouses)
+      .filter(([wid]) => wid !== WAREHOUSE_ID)
+      .reduce((s, [, w]) => s + Number(w?.amount || w?.quantity || w?.stock || 0), 0);
+    const newMain = Math.max(0, Math.round((amt - otherSum) * 1000) / 1000);
+    prod._warehouses[WAREHOUSE_ID] = { ...(prod._warehouses[WAREHOUSE_ID] || {}), amount: newMain };
+  }
+  if (Array.isArray(prod.warehouses) && prod.warehouses.length) {
+    const targetWh = prod.warehouses.find((x) => (x.warehouse_id || x.warehouse?._id) === WAREHOUSE_ID) || prod.warehouses[0];
+    const otherSum = prod.warehouses
+      .filter((w) => w !== targetWh)
+      .reduce((s, w) => s + Number(w?.amount || w?.quantity || w?.stock || 0), 0);
+    if (targetWh) targetWh.amount = Math.max(0, Math.round((amt - otherSum) * 1000) / 1000);
+  }
+  prod.amount = amt;
+}
+
+// Guard cached docs against Bito's 2-17s async purchase/write-off settlement lag
+function applyWriteOverlayToProduct(prod) {
+  if (!prod) return prod;
+  const pid = prod._id || prod.id || '';
+  const ov = getWriteOverlay(pid);
+  if (!ov) return prod;
+  const curStock = extractStock(prod);
+  if (ov.exactStock !== undefined && ov.exactStock !== null) {
+    if (Math.abs(curStock - ov.exactStock) > 0.0001) {
+      setProductMainWarehouseStock(prod, ov.exactStock);
+    }
+  } else if (ov.minStock !== undefined && ov.minStock !== null) {
+    if (curStock + 0.0001 < ov.minStock) {
+      setProductMainWarehouseStock(prod, ov.minStock);
+    }
+  }
+  if (ov.supplierId) {
+    const curIds = Array.isArray(prod.supplier_ids) ? prod.supplier_ids : [];
+    if (!curIds.includes(ov.supplierId)) {
+      prod.supplier_ids = [...curIds, ov.supplierId];
+    }
+  }
+  return prod;
+}
 
 export function getCatalogVersion() {
   return `${serverBootId}-${catalogSeq}`;
 }
 
 export function getPricesQuick(productId) {
-  return allPricesMap.get(productId) || { cost: 0, sell: 0 };
+  const base = allPricesMap.get(productId) || { cost: 0, sell: 0 };
+  const ov = getWriteOverlay(productId);
+  if (!ov) return base;
+  return {
+    cost: ov.cost > 0 ? ov.cost : base.cost,
+    sell: ov.sell > 0 ? ov.sell : base.sell,
+  };
 }
 
 export function getCachedProductById(productId) {
@@ -235,17 +310,19 @@ export function bumpCatalogVersion() {
   invalidateAnalyticsCache();
 }
 
-export async function refreshProductById(productId) {
-  if (!productId) return null;
+async function _refreshProductWithRaw(productId) {
+  if (!productId) return { doc: null, rawStock: null };
   productDetailsCache.delete(productId);
+  const ov = getWriteOverlay(productId);
   const prevPrice = allPricesMap.get(productId) || { cost: 0, sell: 0 };
   const [prodRes, det] = await Promise.all([
     bitoGet(`/product/get-by-id/${productId}`).catch(() => null),
     getProductPricesAndSupplier(productId, false, true).catch(() => prevPrice),
   ]);
   const fresh = prodRes?.data || null;
-  const cost = Number(det?.cost || 0) || prevPrice.cost || 0;
-  const sell = Number(det?.sell || 0) || prevPrice.sell || 0;
+  const rawStock = fresh ? extractStock(fresh) : null;
+  const cost = (ov?.cost > 0 ? ov.cost : 0) || Number(det?.cost || 0) || prevPrice.cost || 0;
+  const sell = (ov?.sell > 0 ? ov.sell : 0) || Number(det?.sell || 0) || prevPrice.sell || 0;
   if (cost > 0 || sell > 0) {
     allPricesMap.set(productId, { cost, sell });
   }
@@ -254,11 +331,17 @@ export async function refreshProductById(productId) {
   } else {
     bumpCatalogVersion();
   }
-  return fresh || productsById.get(productId) || null;
+  return { doc: productsById.get(productId) || fresh || null, rawStock };
+}
+
+export async function refreshProductById(productId) {
+  const { doc } = await _refreshProductWithRaw(productId);
+  return doc;
 }
 
 function indexProduct(it) {
   if (!it) return;
+  applyWriteOverlayToProduct(it);
   const pid = it._id || it.id || '';
   it._norm = normSearch(it.name || '');
   const codes = [];
@@ -315,6 +398,7 @@ export function removeCachedProduct(productId) {
   }
   productDetailsCache.delete(productId);
   allPricesMap.delete(productId);
+  recentWriteOverlay.delete(productId);
   bumpCatalogVersion();
 }
 
@@ -441,7 +525,7 @@ async function refreshAllPrices() {
       const batch1 = first?.data?.data || [];
       const total = Number(first?.data?.total || batch1.length);
       const rows = [...batch1];
-      const maxPages = Math.min(30, Math.ceil(total / 200));
+      const maxPages = Math.min(100, Math.ceil(total / 200));
       if (maxPages >= 2) {
         const rest = await Promise.all(
           Array.from({ length: maxPages - 1 }, (_, i) =>
@@ -463,6 +547,16 @@ async function refreshAllPrices() {
         else if (rpid === pids.sotuv) prev.sell = amt;
         nextMap.set(prodId, prev);
       }
+      for (const [ovPid] of recentWriteOverlay.entries()) {
+        const ov = getWriteOverlay(ovPid);
+        if (ov && (ov.cost > 0 || ov.sell > 0)) {
+          const cur = nextMap.get(ovPid) || { cost: 0, sell: 0 };
+          nextMap.set(ovPid, {
+            cost: ov.cost > 0 ? ov.cost : cur.cost,
+            sell: ov.sell > 0 ? ov.sell : cur.sell,
+          });
+        }
+      }
       allPricesMap = nextMap;
       allPricesComplete = total <= maxPages * 200;
       allPricesTs = Date.now();
@@ -478,6 +572,7 @@ async function refreshAllPrices() {
 }
 
 export async function getProductPricesAndSupplier(productId, needSupplier = false, needCostFallback = true) {
+  const ov = getWriteOverlay(productId);
   const cached = productDetailsCache.get(productId);
   if (
     cached &&
@@ -485,33 +580,40 @@ export async function getProductPricesAndSupplier(productId, needSupplier = fals
     (!needSupplier || cached.supChecked) &&
     (!needCostFallback || cached.costChecked)
   ) {
-    return { cost: cached.cost, sell: cached.sell, extraSupplier: cached.extraSupplier };
+    return {
+      cost: ov?.cost > 0 ? ov.cost : cached.cost,
+      sell: ov?.sell > 0 ? ov.sell : cached.sell,
+      extraSupplier: cached.extraSupplier,
+    };
   }
 
-  let cost = 0, sell = 0, extraSupplier = cached?.extraSupplier || '';
+  let cost = ov?.cost > 0 ? ov.cost : 0;
+  let sell = ov?.sell > 0 ? ov.sell : 0;
+  let extraSupplier = cached?.extraSupplier || '';
   try {
     const pricesMap = await getAllPricesCached();
     const mapped = pricesMap.get(productId);
     if (mapped) {
-      cost = mapped.cost || 0;
-      sell = mapped.sell || 0;
-    } else if (!allPricesComplete || cached === undefined) {
-      // Fall back to direct product price query only if global price table wasn't complete
-      if (!allPricesComplete) {
-        const pids = await getPriceIds();
-        const priceRes = await bitoPost('/price/items/get-paging', {
-          page: 1,
-          limit: 10,
-          organization_id: ORG_ID,
-          product_id: productId,
-        }).catch(() => ({}));
-        for (const row of priceRes?.data?.data || []) {
-          const rpid = row.price_id || row.price?._id || '';
-          const amt = Number(row.amount || 0);
-          if (rpid === pids.tannarx) cost = amt;
-          else if (rpid === pids.sotuv) sell = amt;
-        }
-        if (cost > 0 || sell > 0) allPricesMap.set(productId, { cost, sell });
+      cost = mapped.cost || cost;
+      sell = mapped.sell || sell;
+    }
+    if (!mapped || (needCostFallback && cost === 0)) {
+      const pids = await getPriceIds();
+      const priceRes = await bitoPost('/price/items/get-paging', {
+        page: 1,
+        limit: 10,
+        organization_id: ORG_ID,
+        product_id: productId,
+      }).catch(() => ({}));
+      for (const row of priceRes?.data?.data || []) {
+        const rpid = row.price_id || row.price?._id || '';
+        const amt = Number(row.amount || 0);
+        if (rpid === pids.tannarx && amt > 0) cost = amt;
+        else if (rpid === pids.sotuv && amt > 0) sell = amt;
+      }
+      if (cost > 0 || sell > 0) {
+        const prev = allPricesMap.get(productId) || { cost: 0, sell: 0 };
+        allPricesMap.set(productId, { cost: cost || prev.cost, sell: sell || prev.sell });
       }
     }
 
@@ -545,6 +647,11 @@ export async function getProductPricesAndSupplier(productId, needSupplier = fals
     }
   } catch {}
 
+  if (ov) {
+    if (ov.cost > 0) cost = ov.cost;
+    if (ov.sell > 0) sell = ov.sell;
+  }
+
   productDetailsCache.set(productId, {
     cost,
     sell,
@@ -569,7 +676,7 @@ async function fetchAllProductsFresh() {
       const batch1 = first?.data?.data || [];
       const total = Number(first?.data?.total || batch1.length);
       const all = [...batch1];
-      const pages = Math.min(30, Math.ceil(total / 200));
+      const pages = Math.min(100, Math.ceil(total / 200));
       if (pages >= 2) {
         const rest = await Promise.all(
           Array.from({ length: pages - 1 }, (_, i) =>
@@ -577,6 +684,14 @@ async function fetchAllProductsFresh() {
           )
         );
         for (const b of rest) all.push(...b);
+      }
+      const seenPids = new Set(all.map((p) => p._id || p.id).filter(Boolean));
+      for (const [ovPid] of recentWriteOverlay.entries()) {
+        const ov = getWriteOverlay(ovPid);
+        if (ov?.rawProduct && !seenPids.has(ovPid)) {
+          all.unshift(ov.rawProduct);
+          seenPids.add(ovPid);
+        }
       }
       rebuildProductIndexes(all);
       productsCache = all;
@@ -1000,6 +1115,12 @@ export async function createProduct({ name, barcode = '', unitId, purchasePrice 
 
   const cpid = created._id || created.id || '';
   if (cpid) {
+    recordWriteOverlay(cpid, {
+      minStock: 0,
+      ...(costVal > 0 ? { cost: costVal } : {}),
+      ...(sellVal > 0 ? { sell: sellVal } : {}),
+      rawProduct: created,
+    });
     upsertCachedProduct(created);
     allPricesMap.set(cpid, { cost: costVal, sell: sellVal });
     const full = await refreshProductById(cpid).catch(() => null);
@@ -1007,7 +1128,10 @@ export async function createProduct({ name, barcode = '', unitId, purchasePrice 
       const curPr = allPricesMap.get(cpid) || { cost: 0, sell: 0 };
       allPricesMap.set(cpid, { cost: costVal || curPr.cost, sell: sellVal || curPr.sell });
     }
-    if (full) return full;
+    if (full) {
+      recordWriteOverlay(cpid, { rawProduct: full });
+      return full;
+    }
   }
   return created;
 }
@@ -1097,6 +1221,15 @@ export async function updateProduct(productId, { newName = null, newPlu = null, 
 
   const res = (await bitoPut('/product/update', payload)).data || {};
   const refetched = (await bitoGet(`/product/get-by-id/${productId}`)).data || {};
+  if (updatingPrice) {
+    recordWriteOverlay(productId, {
+      ...(cAmt > 0 ? { cost: cAmt } : {}),
+      ...(sAmt > 0 ? { sell: sAmt } : {}),
+      rawProduct: refetched,
+    });
+  } else if (refetched && (refetched._id || refetched.id)) {
+    recordWriteOverlay(productId, { rawProduct: refetched });
+  }
   upsertCachedProduct(refetched);
   if (updatingPrice) {
     allPricesMap.set(productId, { cost: cAmt, sell: sAmt });
@@ -1158,6 +1291,7 @@ export async function updateCategoryName(categoryId, newName) {
 
 export async function createPurchase({ items, supplierId = '', note = '0709 mbt', discount = 0 }) {
   const pids = await getPriceIds();
+  const tannarxPid = pids.tannarx || '';
   const sotuvPid = pids.sotuv || pids.tannarx || PRICE_ID;
 
   let sid = supplierId;
@@ -1214,16 +1348,18 @@ export async function createPurchase({ items, supplierId = '', note = '0709 mbt'
       products: validItems.map((it) => {
         const cleanCost = Math.max(0, Number(it.cost) || 0);
         const cleanSell = Math.max(0, Number(it.selling_price) || 0);
+        const finalCost = Math.round(cleanCost * ratio * 100) / 100;
+        const prices = [];
+        if (tannarxPid && finalCost > 0) prices.push({ price_id: tannarxPid, amount: finalCost });
+        if (sotuvPid && cleanSell > 0 && sotuvPid !== tannarxPid) prices.push({ price_id: sotuvPid, amount: cleanSell });
         return {
           product_id: it.product_id,
           amount: Number(it.amount),
-          cost: Math.round(cleanCost * ratio * 100) / 100,
+          cost: finalCost,
           extra_cost: 0,
           extra_costs: [],
           marks: [],
-          prices: sotuvPid && cleanSell > 0
-            ? [{ price_id: sotuvPid, amount: cleanSell }]
-            : [],
+          prices,
         };
       }),
     }],
@@ -1232,51 +1368,51 @@ export async function createPurchase({ items, supplierId = '', note = '0709 mbt'
   };
 
   const res = (await bitoPost('/purchase/create', payload)).data || {};
+  const expectedStocks = new Map();
   for (const it of validItems) {
     const pid = it.product_id;
     productDetailsCache.delete(pid);
-    const prev = allPricesMap.get(pid) || { cost: 0, sell: 0 };
+    purchaseSupplierCache.delete(pid);
+    const prev = getPricesQuick(pid);
     const newC = Number(it.cost || 0);
     const newS = Number(it.selling_price || 0);
-    allPricesMap.set(pid, {
-      cost: newC > 0 ? Math.round(newC * ratio * 100) / 100 : prev.cost,
-      sell: newS > 0 ? newS : prev.sell,
-    });
+    const finalCost = newC > 0 ? Math.round(newC * ratio * 100) / 100 : prev.cost;
+    const finalSell = newS > 0 ? newS : prev.sell;
+    allPricesMap.set(pid, { cost: finalCost, sell: finalSell });
+
     const cachedProd = productsById.get(pid);
-    if (cachedProd) {
-      const addAmt = Number(it.amount || 0);
-      if (cachedProd._warehouses && typeof cachedProd._warehouses === 'object' && !Array.isArray(cachedProd._warehouses) && WAREHOUSE_ID) {
-        const curW = cachedProd._warehouses[WAREHOUSE_ID] || { amount: 0 };
-        cachedProd._warehouses[WAREHOUSE_ID] = { ...curW, amount: Number(curW.amount || 0) + addAmt };
-      } else if (Array.isArray(cachedProd.warehouses) && cachedProd.warehouses.length) {
-        const w = cachedProd.warehouses.find((x) => (x.warehouse_id || x.warehouse?._id) === WAREHOUSE_ID) || cachedProd.warehouses[0];
-        if (w) w.amount = Number(w.amount || 0) + addAmt;
-      } else {
-        cachedProd.amount = Number(cachedProd.amount || 0) + addAmt;
-      }
-    }
+    const prevStock = cachedProd ? extractStock(cachedProd) : 0;
+    const addAmt = Number(it.amount || 0);
+    const expectedTotal = Math.round((prevStock + addAmt) * 1000) / 1000;
+    expectedStocks.set(pid, expectedTotal);
+
+    const supToSave = supplierId && supplierId !== 'none' ? supplierId : '';
+    recordWriteOverlay(pid, {
+      minStock: expectedTotal,
+      exactStock: undefined,
+      ...(finalCost > 0 ? { cost: finalCost } : {}),
+      ...(finalSell > 0 ? { sell: finalSell } : {}),
+      ...(supToSave ? { supplierId: supToSave } : {}),
+    });
+    if (cachedProd) applyWriteOverlayToProduct(cachedProd);
   }
 
-  // Re-fetch touched products in parallel (up to 20) so cache reflects exact Bito stock/prices
+  // Sync touched docs; overlay preserves optimistic stock/prices if Bito is still settling async
   if (validItems.length <= 20) {
     await Promise.all(
       validItems.map(async (it) => {
         const pid = it.product_id;
-        const knownPrice = allPricesMap.get(pid) || { cost: 0, sell: 0 };
-        await refreshProductById(pid).catch(() => null);
-        if (supplierId && supplierId !== 'none') {
-          const cp = productsById.get(pid);
-          if (cp) {
-            const curIds = Array.isArray(cp.supplier_ids) ? cp.supplier_ids : [];
-            if (!curIds.includes(supplierId)) cp.supplier_ids = [...curIds, supplierId];
-          }
-          purchaseSupplierCache.delete(pid);
-        }
+        const knownPrice = getPricesQuick(pid);
+        const { rawStock } = await _refreshProductWithRaw(pid).catch(() => ({ rawStock: null }));
         const afterPr = allPricesMap.get(pid) || { cost: 0, sell: 0 };
         allPricesMap.set(pid, {
           cost: knownPrice.cost > 0 ? knownPrice.cost : afterPr.cost,
           sell: knownPrice.sell > 0 ? knownPrice.sell : afterPr.sell,
         });
+        const expectedTotal = expectedStocks.get(pid) || 0;
+        if (rawStock === null || rawStock + 0.0001 < expectedTotal) {
+          setTimeout(() => refreshProductById(pid).catch(() => null), 6000);
+        }
       })
     );
   } else {
@@ -1759,6 +1895,7 @@ export async function adjustProductStock(productId, targetStock, note = 'Qoldiq 
         }
       }
     }
+    recordWriteOverlay(productId, { exactStock: targetNum, minStock: undefined, rawProduct: cur });
     upsertCachedProduct(cur);
     await new Promise((r) => setTimeout(r, 350));
     const refetched = await bitoGet(`/product/get-by-id/${productId}`).then((x) => x?.data || null).catch(() => null);
