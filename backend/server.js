@@ -517,7 +517,7 @@ app.post('/api/categories/capitalize', requireAuth, async (req, res) => {
 app.post('/api/barcode/scan-image', requireAuth, upload.single('file'), async (req, res) => {
   try {
     if (!req.file) return res.status(400).json({ detail: 'Rasm yuklanmadi' });
-    const info = await ai.aiClassifyPhoto(req.file.buffer, req.file.mimetype);
+    const info = await ai.aiReadBarcode(req.file.buffer, req.file.mimetype);
     const barcode = String(info.barcode || '').replace(/\D/g, '');
     res.json({ barcode, product_hint: info.product_hint || '' });
   } catch (e) {

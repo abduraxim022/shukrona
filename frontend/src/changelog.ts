@@ -10,9 +10,19 @@ export const BUILD_COMMIT = typeof __APP_COMMIT__ === 'string' && __APP_COMMIT__
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    id: '2026-12-04-1213',
+    version: 'v1.33',
+    commit: BUILD_COMMIT,
+    datetime: '2026-12-04 12:13',
+    items: [
+      'Mavjud mahsulotga kirim qilishda kelish narxi o\'zgarsa (masalan 25 000 -> 26 000 so\'m), mahsulotning Bito dagi Tannarx (va sotish narxi o\'zgargan bo\'lsa Sotuv narxi) ham avtomatik yangilanadigan qilindi',
+      'Shtrix-kodni AI bilan o\'qish tezlashtirildi: qurilmada tezkor mahalliy BarcodeDetector tekshiruvi, yuklashdan oldin rasmni 1024px/JPEG ga siqish, kameradan 1 bosishda «Kadrdan AI bilan tez o\'qish» tugmasi va backendda qisqa JSON javobli aiReadBarcode qo\'shildi',
+    ],
+  },
+  {
     id: '2026-12-04-1208',
     version: 'v1.32',
-    commit: BUILD_COMMIT,
+    commit: '9251eb6',
     datetime: '2026-12-04 12:08',
     items: [
       'Kirim (/purchase/create) so\'rovida tannarx price_id yuborilganda Bito 400 qaytarishi tuzatildi (kirim narxlari massiviga faqat sotuv narxi yuboriladi)',

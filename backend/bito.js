@@ -1221,6 +1221,7 @@ export async function updateProduct(productId, { newName = null, newPlu = null, 
 
   const res = (await bitoPut('/product/update', payload)).data || {};
   const refetched = (await bitoGet(`/product/get-by-id/${productId}`)).data || {};
+  const rawStock = refetched && (refetched._id || refetched.id) ? extractStock(refetched) : null;
   if (updatingPrice) {
     recordWriteOverlay(productId, {
       ...(cAmt > 0 ? { cost: cAmt } : {}),
@@ -1243,7 +1244,7 @@ export async function updateProduct(productId, { newName = null, newPlu = null, 
     });
   }
   const pluSaved = newPlu !== null ? extractPlu(refetched) === String(newPlu).trim() : true;
-  return { res, pluSaved, refetched, cost: cAmt, sell: sAmt };
+  return { res, pluSaved, refetched, rawStock, cost: cAmt, sell: sAmt };
 }
 
 export async function createSupplier(name, phone = '') {
@@ -1290,7 +1291,10 @@ export async function updateCategoryName(categoryId, newName) {
 }
 
 export async function createPurchase({ items, supplierId = '', note = '0709 mbt', discount = 0 }) {
-  const pids = await getPriceIds();
+  const [pids] = await Promise.all([
+    getPriceIds(),
+    getAllPricesCached().catch(() => allPricesMap),
+  ]);
   const sotuvPid = pids.sotuv || pids.tannarx || PRICE_ID;
 
   let sid = supplierId;
@@ -1367,6 +1371,7 @@ export async function createPurchase({ items, supplierId = '', note = '0709 mbt'
 
   const res = (await bitoPost('/purchase/create', payload)).data || {};
   const expectedStocks = new Map();
+  const costSyncTargets = new Map();
   for (const it of validItems) {
     const pid = it.product_id;
     productDetailsCache.delete(pid);
@@ -1376,6 +1381,12 @@ export async function createPurchase({ items, supplierId = '', note = '0709 mbt'
     const newS = Number(it.selling_price || 0);
     const finalCost = newC > 0 ? Math.round(newC * ratio * 100) / 100 : prev.cost;
     const finalSell = newS > 0 ? newS : prev.sell;
+    if (finalCost > 0 && Math.abs(finalCost - (prev.cost || 0)) > 0.01) {
+      costSyncTargets.set(pid, {
+        cost: finalCost,
+        sell: finalSell > 0 && Math.abs(finalSell - (prev.sell || 0)) > 0.01 ? finalSell : null,
+      });
+    }
     allPricesMap.set(pid, { cost: finalCost, sell: finalSell });
 
     const cachedProd = productsById.get(pid);
@@ -1395,13 +1406,25 @@ export async function createPurchase({ items, supplierId = '', note = '0709 mbt'
     if (cachedProd) applyWriteOverlayToProduct(cachedProd);
   }
 
-  // Sync touched docs; overlay preserves optimistic stock/prices if Bito is still settling async
+  // Sync touched docs & persist changed purchase cost (Tannarx) to Bito product card
   if (validItems.length <= 20) {
     await Promise.all(
       validItems.map(async (it) => {
         const pid = it.product_id;
         const knownPrice = getPricesQuick(pid);
-        const { rawStock } = await _refreshProductWithRaw(pid).catch(() => ({ rawStock: null }));
+        const costSync = costSyncTargets.get(pid);
+        let rawStock = null;
+        if (costSync) {
+          const upd = await updateProduct(pid, {
+            newCost: costSync.cost,
+            ...(costSync.sell !== null ? { newSell: costSync.sell } : {}),
+          }).catch(() => null);
+          if (upd) rawStock = upd.rawStock ?? null;
+        }
+        if (rawStock === null) {
+          const ref = await _refreshProductWithRaw(pid).catch(() => ({ rawStock: null }));
+          rawStock = ref.rawStock;
+        }
         const afterPr = allPricesMap.get(pid) || { cost: 0, sell: 0 };
         allPricesMap.set(pid, {
           cost: knownPrice.cost > 0 ? knownPrice.cost : afterPr.cost,

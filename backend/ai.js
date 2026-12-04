@@ -12,12 +12,12 @@ function getClient() {
   return new GoogleGenAI({ apiKey: process.env.GEMINI_API_KEY || '' });
 }
 
-async function geminiCall(contents) {
+async function geminiCall(contents, config = undefined) {
   const ai = getClient();
   let lastErr;
   for (const model of AI_MODELS) {
     try {
-      const resp = await ai.models.generateContent({ model, contents });
+      const resp = await ai.models.generateContent(config ? { model, contents, config } : { model, contents });
       return (resp.text || '').trim();
     } catch (e) {
       lastErr = e;
@@ -38,19 +38,17 @@ function cleanJson(text) {
   return JSON.parse(t);
 }
 
-export async function aiClassifyPhoto(buffer, mimeType = 'image/jpeg') {
-  const prompt = `
-Ushbu rasmni tahlil qiling va FAQAT JSON qaytaring:
-- Agar bu faktura, nakladnoy, chek yoki ko'p mahsulotli ro'yxat/jadval bo'lsa:
-  {"type": "invoice"}
-- Agar bu bitta mahsulot qadoqi, narx yorlig'i yoki shtrix-kod (barcode) rasmi bo'lsa:
-  {"type": "barcode", "barcode": "shtrix-kod ostidagi raqamlar (faqat raqam, bo'lmasa bo'sh)", "product_hint": "mahsulot nomi lotinchada yoki bo'sh"}
-Faqat JSON qaytaring!`;
-  const raw = await geminiCall([
-    { inlineData: { data: buffer.toString('base64'), mimeType } },
-    prompt,
-  ]);
+export async function aiReadBarcode(buffer, mimeType = 'image/jpeg') {
+  const prompt = 'Read ONLY the barcode digits (EAN-13, EAN-8, UPC, Code128) visible in this photo. Return JSON: {"barcode":"digits_only_or_empty"}';
+  const raw = await geminiCall(
+    [{ inlineData: { data: buffer.toString('base64'), mimeType } }, prompt],
+    { responseMimeType: 'application/json', temperature: 0, maxOutputTokens: 128 }
+  );
   return cleanJson(raw);
+}
+
+export async function aiClassifyPhoto(buffer, mimeType = 'image/jpeg') {
+  return aiReadBarcode(buffer, mimeType);
 }
 
 export async function aiReadInvoice(buffer, mimeType = 'image/jpeg') {
