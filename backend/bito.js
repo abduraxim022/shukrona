@@ -1291,7 +1291,6 @@ export async function updateCategoryName(categoryId, newName) {
 
 export async function createPurchase({ items, supplierId = '', note = '0709 mbt', discount = 0 }) {
   const pids = await getPriceIds();
-  const tannarxPid = pids.tannarx || '';
   const sotuvPid = pids.sotuv || pids.tannarx || PRICE_ID;
 
   let sid = supplierId;
@@ -1349,9 +1348,6 @@ export async function createPurchase({ items, supplierId = '', note = '0709 mbt'
         const cleanCost = Math.max(0, Number(it.cost) || 0);
         const cleanSell = Math.max(0, Number(it.selling_price) || 0);
         const finalCost = Math.round(cleanCost * ratio * 100) / 100;
-        const prices = [];
-        if (tannarxPid && finalCost > 0) prices.push({ price_id: tannarxPid, amount: finalCost });
-        if (sotuvPid && cleanSell > 0 && sotuvPid !== tannarxPid) prices.push({ price_id: sotuvPid, amount: cleanSell });
         return {
           product_id: it.product_id,
           amount: Number(it.amount),
@@ -1359,7 +1355,9 @@ export async function createPurchase({ items, supplierId = '', note = '0709 mbt'
           extra_cost: 0,
           extra_costs: [],
           marks: [],
-          prices,
+          prices: sotuvPid && cleanSell > 0
+            ? [{ price_id: sotuvPid, amount: cleanSell }]
+            : [],
         };
       }),
     }],

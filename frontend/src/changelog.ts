@@ -10,9 +10,18 @@ export const BUILD_COMMIT = typeof __APP_COMMIT__ === 'string' && __APP_COMMIT__
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    id: '2026-12-04-1208',
+    version: 'v1.32',
+    commit: BUILD_COMMIT,
+    datetime: '2026-12-04 12:08',
+    items: [
+      'Kirim (/purchase/create) so\'rovida tannarx price_id yuborilganda Bito 400 qaytarishi tuzatildi (kirim narxlari massiviga faqat sotuv narxi yuboriladi)',
+    ],
+  },
+  {
     id: '2026-12-04-1137',
     version: 'v1.31',
-    commit: BUILD_COMMIT,
+    commit: '968a181',
     datetime: '2026-12-04 11:37',
     items: [
       'Yangi mahsulot qo\'shilganda va kirim qilinganda miqdor hamda kelish narxi Bito kechikishi sababli 0 ga tushib yoki ko\'rinmay qolishi tuzatildi (write-overlay himoyasi, tannarx narxini kirim bilan birga yuborish va per-mahsulot narx tekshiruvi qo\'shildi)',
