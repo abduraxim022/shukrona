@@ -700,37 +700,18 @@ app.post('/api/invoice/submit', requireAuth, async (req, res) => {
         purchaseCount = supplyEntries.length;
         for (const s of supplyEntries) touchedIds.push(s.product_id);
       } catch (batchErr) {
-        if (discNum <= 0 && supplyEntries.length > 1) {
-          for (const s of supplyEntries) {
-            try {
-              const oneRes = await bito.createPurchase({
-                items: [s],
-                supplierId: sidClean,
-                discount: 0,
-                note: '0709 mbt',
-              });
-              if (!purchaseId) purchaseId = oneRes._id || oneRes.id || null;
-              purchaseCount++;
-              touchedIds.push(s.product_id);
-            } catch (oneErr) {
-              newFail.push(`${s.name || s.product_id}: ${oneErr.message}`);
-              failedIndices.push(s.idx);
-            }
-          }
-        } else {
-          for (const s of supplyEntries) failedIndices.push(s.idx);
-          const updated_products = await buildUpdatedProducts(touchedIds);
-          return res.status(400).json({
-            detail: batchErr.message,
-            new_ok: newOk,
-            new_fail: [...newFail, batchErr.message],
-            failed_indices: [...new Set(failedIndices)],
-            created_products: Object.fromEntries(createdMap),
-            updated_products,
-            catalog_version: bito.getCatalogVersion(),
-            count: 0,
-          });
-        }
+        for (const s of supplyEntries) failedIndices.push(s.idx);
+        const updated_products = await buildUpdatedProducts(touchedIds);
+        return res.status(400).json({
+          detail: batchErr.message,
+          new_ok: newOk,
+          new_fail: [...newFail, batchErr.message],
+          failed_indices: [...new Set(failedIndices)],
+          created_products: Object.fromEntries(createdMap),
+          updated_products,
+          catalog_version: bito.getCatalogVersion(),
+          count: 0,
+        });
       }
     }
 
@@ -1349,6 +1330,82 @@ app.post('/api/chat/voice', requireAuth, upload.single('audio'), async (req, res
 
 app.post('/api/chat/confirm', requireAuth, async (req, res) => {
   try {
+    if (Array.isArray(req.body?.direct_add_batch)) {
+      const batch = req.body.direct_add_batch;
+      if (!batch.length) return res.status(400).json({ detail: "Tasdiqlash ro'yxati bo'sh." });
+      const allowedUnits = await bito.getAllowedUnits();
+      const touchedIds = [];
+      const results = [];
+      const supGroups = new Map(); // supplierId -> { items, entries }
+
+      for (const item of batch) {
+        const idx = item.idx;
+        const qty = Number(item.qty || 0);
+        const cost = Math.max(0, Number(item.cost || 0));
+        const sell = Math.max(0, Number(item.sell || 0));
+        const sid = !item.sup_id || item.sup_id === 'none' ? '' : item.sup_id;
+
+        if (item.is_new) {
+          const cleanName = String(item.name || '').trim();
+          if (cleanName.length < 2) return res.status(400).json({ detail: 'Yangi mahsulot nomini kiriting.' });
+          let unitId = item.unit_id || '';
+          if (!unitId) {
+            const uLow = String(item.unit || 'dona').toLowerCase();
+            const isKg = uLow.includes('kg') || uLow.includes('kilogram');
+            const uObj = allowedUnits.find((u) => (isKg ? bito.normSearch(u.name) === 'kg' : bito.normSearch(u.name) === 'dona')) || allowedUnits[0];
+            unitId = uObj?._id || uObj?.id || '';
+          }
+          const isKgUnit = String(item.unit || '').toLowerCase().includes('kg');
+          const created = await bito.createProduct({
+            name: cleanName,
+            barcode: String(item.barcode || '').trim(),
+            unitId,
+            purchasePrice: cost,
+            sellingPrice: sell,
+            categoryId: item.cat_id || null,
+            plu: isKgUnit ? String(item.plu || '').trim() : '',
+          });
+          const pid = created._id || created.id || '';
+          if (!pid) return res.status(500).json({ detail: 'Bito mahsulot ID sini qaytarmadi' });
+          touchedIds.push(pid);
+          const finalName = created.name || cleanName;
+          if (qty > 0) {
+            if (!supGroups.has(sid)) supGroups.set(sid, []);
+            supGroups.get(sid).push({ product_id: pid, amount: qty, cost, selling_price: sell });
+            results.push({ idx, reply: `Yangi mahsulot yaratildi va +${qty} ${item.unit || 'dona'} qo'shildi: ${finalName}` });
+          } else {
+            results.push({ idx, reply: `Yangi mahsulot yaratildi: ${finalName}` });
+          }
+        } else {
+          if (!item.product_id) return res.status(400).json({ detail: 'Mahsulot ID topilmadi.' });
+          if (!Number.isFinite(qty) || qty <= 0) {
+            return res.status(400).json({ detail: `"${item.name}" uchun miqdor 0 dan katta bo'lishi kerak.` });
+          }
+          const cachedCur = bito.getCachedProductById(item.product_id);
+          const curCat = cachedCur?.category_id || cachedCur?.category?._id || '';
+          if (item.cat_id && item.cat_id !== curCat) {
+            await bito.updateProduct(item.product_id, { newCategoryId: item.cat_id }).catch(() => {});
+          }
+          touchedIds.push(item.product_id);
+          if (!supGroups.has(sid)) supGroups.set(sid, []);
+          supGroups.get(sid).push({ product_id: item.product_id, amount: qty, cost, selling_price: sell });
+          results.push({ idx, reply: `${item.name} ga +${qty} ${item.unit || ''} qo'shildi.`.trim() });
+        }
+      }
+
+      for (const [sid, items] of supGroups.entries()) {
+        await bito.createPurchase({ items, supplierId: sid, note: '0709 mbt' });
+      }
+      const updated_products = await buildUpdatedProducts(touchedIds);
+      return res.json({
+        ok: true,
+        reply: `${results.length} ta mahsulot bittada Bito ga kiritildi.`,
+        results,
+        updated_products,
+        catalog_version: bito.getCatalogVersion(),
+      });
+    }
+
     if (req.body?.direct_add) {
       const d = req.body.direct_add;
       const qty = Number(d.qty || 0);

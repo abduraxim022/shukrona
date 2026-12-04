@@ -10,9 +10,20 @@ export const BUILD_COMMIT = typeof __APP_COMMIT__ === 'string' && __APP_COMMIT__
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    id: '2026-12-04-1237',
+    version: 'v1.34',
+    commit: BUILD_COMMIT,
+    datetime: '2026-12-04 12:37',
+    items: [
+      'Katta partiya kirim (/api/invoice/submit) Bito proxy 50s timeout berganida asl batch kirim allaqachon saqlanganini tekshirmasdan barcha mahsulotlarni birma-bir qayta alohida kirim qilib yuboradigan jiddiy xato tuzatildi — endi idempotent tiklash (recoverCreatedPurchase) qo\'shildi va 1-talik zaxira sikli olib tashlandi',
+      'Katta kirimlardan (>5 ta tovar) keyingi Tannarx/kesh sinxronlash fonga o\'tkazildi (Render 100s timeoutga urilmaydi, write-overlay 90s gacha himoya qiladi)',
+      'AI Chatbotda «Barchasini tasdiqlash» bosilganda birma-bir alohida so\'rov yuborish o\'rniga hamma mahsulotni bitta paket (direct_add_batch) qilib Bito ga yuboradigan qilindi',
+    ],
+  },
+  {
     id: '2026-12-04-1213',
     version: 'v1.33',
-    commit: BUILD_COMMIT,
+    commit: 'f48e8d3',
     datetime: '2026-12-04 12:13',
     items: [
       'Mavjud mahsulotga kirim qilishda kelish narxi o\'zgarsa (masalan 25 000 -> 26 000 so\'m), mahsulotning Bito dagi Tannarx (va sotish narxi o\'zgargan bo\'lsa Sotuv narxi) ham avtomatik yangilanadigan qilindi',

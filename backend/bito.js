@@ -215,7 +215,7 @@ let allPricesMap = new Map(); // pid -> { cost, sell }
 let allPricesTs = 0;
 let allPricesComplete = false;
 let allPricesFetchPromise = null;
-const WRITE_OVERLAY_TTL_MS = 35_000;
+const WRITE_OVERLAY_TTL_MS = 90_000;
 const recentWriteOverlay = new Map();
 const serverBootId = Date.now().toString(36);
 let catalogSeq = 1;
@@ -1290,6 +1290,75 @@ export async function updateCategoryName(categoryId, newName) {
   return res;
 }
 
+function isHardClient4xx(err) {
+  const m = String(err?.message || '');
+  const match = m.match(/^Bito (\d{3}):/);
+  if (!match) return false;
+  const code = Number(match[1]);
+  return code >= 400 && code < 500 && code !== 408 && code !== 429;
+}
+
+async function recoverCreatedPurchase({ startedAt, supplierId, note, expectedAmount, productIds }) {
+  const delays = [0, 2000, 3000];
+  const expectedSet = new Set(productIds);
+  for (const ms of delays) {
+    if (ms > 0) await new Promise((r) => setTimeout(r, ms));
+    try {
+      const pageRes = await bitoPost('/purchase/get-paging', { page: 1, limit: 15 });
+      const rows = pageRes?.data?.data || [];
+      for (const row of rows) {
+        const createdMs = Date.parse(row.created_at || '') || 0;
+        if (createdMs && createdMs < startedAt - 20_000) continue;
+        const rowSid = row.supplier_id || row.supplier?._id || '';
+        if (supplierId && rowSid !== supplierId) continue;
+        if (note && (row.note || '') !== note) continue;
+        if (Math.abs(Number(row.total_amount || 0) - expectedAmount) > 0.05) continue;
+        const det = await bitoGet(`/purchase/get-by-id/${row._id || row.id}`).then((r) => r?.data).catch(() => null);
+        const detProds = det?.orders?.[0]?.products || [];
+        const detMatch = detProds.length === expectedSet.size && detProds.every((p) => expectedSet.has(p.product_id || p._id));
+        if (detMatch) return det;
+      }
+    } catch {}
+  }
+  return null;
+}
+
+async function syncPurchaseEffects(validItems, costSyncTargets, expectedStocks) {
+  const BATCH_SIZE = 3;
+  for (let i = 0; i < validItems.length; i += BATCH_SIZE) {
+    const chunk = validItems.slice(i, i + BATCH_SIZE);
+    await Promise.all(
+      chunk.map(async (it) => {
+        const pid = it.product_id;
+        const knownPrice = getPricesQuick(pid);
+        const costSync = costSyncTargets.get(pid);
+        let rawStock = null;
+        if (costSync) {
+          const upd = await updateProduct(pid, {
+            newCost: costSync.cost,
+            ...(costSync.sell !== null ? { newSell: costSync.sell } : {}),
+          }).catch(() => null);
+          if (upd) rawStock = upd.rawStock ?? null;
+        }
+        if (rawStock === null) {
+          const ref = await _refreshProductWithRaw(pid).catch(() => ({ rawStock: null }));
+          rawStock = ref.rawStock;
+        }
+        const afterPr = allPricesMap.get(pid) || { cost: 0, sell: 0 };
+        allPricesMap.set(pid, {
+          cost: knownPrice.cost > 0 ? knownPrice.cost : afterPr.cost,
+          sell: knownPrice.sell > 0 ? knownPrice.sell : afterPr.sell,
+        });
+        const expectedTotal = expectedStocks.get(pid) || 0;
+        if (rawStock === null || rawStock + 0.0001 < expectedTotal) {
+          setTimeout(() => refreshProductById(pid).catch(() => null), 6000);
+        }
+      })
+    );
+  }
+  bumpCatalogVersion();
+}
+
 export async function createPurchase({ items, supplierId = '', note = '0709 mbt', discount = 0 }) {
   const [pids] = await Promise.all([
     getPriceIds(),
@@ -1369,7 +1438,26 @@ export async function createPurchase({ items, supplierId = '', note = '0709 mbt'
     note: finalNote,
   };
 
-  const res = (await bitoPost('/purchase/create', payload)).data || {};
+  const startedAt = Date.now();
+  const expectedAmount = validItems.reduce((s, it) => s + Number(it.amount || 0), 0);
+  let res;
+  try {
+    res = (await bitoPost('/purchase/create', payload)).data || {};
+  } catch (postErr) {
+    if (!isHardClient4xx(postErr)) {
+      const recovered = await recoverCreatedPurchase({
+        startedAt,
+        supplierId: sid,
+        note: finalNote,
+        expectedAmount,
+        productIds: validItems.map((it) => it.product_id),
+      });
+      if (recovered) res = recovered;
+      else throw postErr;
+    } else {
+      throw postErr;
+    }
+  }
   const expectedStocks = new Map();
   const costSyncTargets = new Map();
   for (const it of validItems) {
@@ -1406,40 +1494,13 @@ export async function createPurchase({ items, supplierId = '', note = '0709 mbt'
     if (cachedProd) applyWriteOverlayToProduct(cachedProd);
   }
 
-  // Sync touched docs & persist changed purchase cost (Tannarx) to Bito product card
-  if (validItems.length <= 20) {
-    await Promise.all(
-      validItems.map(async (it) => {
-        const pid = it.product_id;
-        const knownPrice = getPricesQuick(pid);
-        const costSync = costSyncTargets.get(pid);
-        let rawStock = null;
-        if (costSync) {
-          const upd = await updateProduct(pid, {
-            newCost: costSync.cost,
-            ...(costSync.sell !== null ? { newSell: costSync.sell } : {}),
-          }).catch(() => null);
-          if (upd) rawStock = upd.rawStock ?? null;
-        }
-        if (rawStock === null) {
-          const ref = await _refreshProductWithRaw(pid).catch(() => ({ rawStock: null }));
-          rawStock = ref.rawStock;
-        }
-        const afterPr = allPricesMap.get(pid) || { cost: 0, sell: 0 };
-        allPricesMap.set(pid, {
-          cost: knownPrice.cost > 0 ? knownPrice.cost : afterPr.cost,
-          sell: knownPrice.sell > 0 ? knownPrice.sell : afterPr.sell,
-        });
-        const expectedTotal = expectedStocks.get(pid) || 0;
-        if (rawStock === null || rawStock + 0.0001 < expectedTotal) {
-          setTimeout(() => refreshProductById(pid).catch(() => null), 6000);
-        }
-      })
-    );
+  // Keep small purchases synchronous and offload larger batches so HTTP responses stay well under proxy timeouts
+  if (validItems.length <= 5) {
+    await syncPurchaseEffects(validItems, costSyncTargets, expectedStocks);
   } else {
-    invalidateProductsCache(true);
+    bumpCatalogVersion();
+    syncPurchaseEffects(validItems, costSyncTargets, expectedStocks).catch(() => {});
   }
-  bumpCatalogVersion();
   return res;
 }
 

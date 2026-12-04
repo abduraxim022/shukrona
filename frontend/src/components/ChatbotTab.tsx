@@ -461,10 +461,51 @@ export default function ChatbotTab({ meta, onOpenDashboard, onRefreshMeta }: Pro
   }
 
   async function submitAllDrafts(msgIdx: number, list: ChatAddDraft[]) {
-    for (let dIdx = 0; dIdx < list.length; dIdx++) {
-      if (list[dIdx].resolved) continue;
-      const ok = await submitDraft(msgIdx, dIdx, true);
-      if (!ok) break;
+    const pending = list
+      .map((d, dIdx) => ({ d, dIdx }))
+      .filter(({ d }) => !d.resolved);
+    if (!pending.length) return;
+    for (const { d } of pending) {
+      if (d.is_new && !d.name.trim()) {
+        toast.error('Nom kiritilmadi', 'Barcha yangi mahsulot nomlarini kiriting.');
+        return;
+      }
+      if (!d.is_new && (!Number.isFinite(Number(d.qty)) || Number(d.qty) <= 0)) {
+        toast.error('Miqdor kiritilmadi', `"${d.name}" uchun miqdorni 0 dan katta kiriting.`);
+        return;
+      }
+    }
+    setBusyKey(`draft-all-${msgIdx}`);
+    try {
+      const res = await apiFetch<{
+        reply: string;
+        results?: { idx: number; reply: string }[];
+        updated_products?: Product[];
+        catalog_version?: string;
+      }>('/api/chat/confirm', {
+        method: 'POST',
+        body: JSON.stringify({
+          direct_add_batch: pending.map(({ d, dIdx }) => ({ idx: dIdx, ...d })),
+        }),
+      });
+      const replyMap = new Map((res.results || []).map((r) => [r.idx, r.reply]));
+      setMessages((prev) =>
+        prev.map((m, i) => {
+          if (i !== msgIdx) return m;
+          const dList = m.add_drafts || (m.add_draft ? [m.add_draft] : []);
+          return {
+            ...m,
+            add_drafts: dList.map((d, j) => (replyMap.has(j) ? { ...d, resolved: replyMap.get(j) } : d)),
+          };
+        })
+      );
+      toast.success('Barchasi bittada saqlandi', res.reply);
+      if (res.updated_products?.length) mergeCatalogProducts(res.updated_products, res.catalog_version);
+      syncCatalog(false);
+    } catch (e: any) {
+      toast.error('Xato yuz berdi', e.message);
+    } finally {
+      setBusyKey(null);
     }
   }
 
