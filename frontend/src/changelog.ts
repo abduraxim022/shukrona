@@ -10,9 +10,22 @@ export const BUILD_COMMIT = typeof __APP_COMMIT__ === 'string' && __APP_COMMIT__
 
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    id: '2026-12-05-2310',
+    version: 'v1.35',
+    commit: BUILD_COMMIT,
+    datetime: '2026-12-05 23:10',
+    items: [
+      'Mahsulot qo\'shishda yagona aqlli shakl: «Yangi mahsulot» va «Mavjudga qo\'shish» birlashtirildi, mavjud tovarning nomi va kategoriyasini ham tahrirlash, yaroqlilik muddati (expiration_date) kiritish va yangi qo\'shilganlarni ro\'yxat boshida ko\'rsatish qo\'shildi',
+      'Bitoga yuklashda (Qo\'shish va Nakladnoy) to\'lov usullari (Naqd, Humo, Uzcard, Karta, QR uz yoki Nasiya) va kassa/summa biriktirish qo\'shildi',
+      'Omborda «Kam qolganlar» filtri (0, <=3, <=5, <=10, Bito min. chegara), Kategoriya/Taminotchilarni tahrirlash va o\'chirish modali, hamda optimallashtirilgan tezkor qidiruv (x/h, q/k fonetika va prefiks) joriy etildi',
+      'Yangi «Sanash» (Inventarizatsiya) bo\'limi qo\'shildi: mahsulotlarni sanab Bito bilan xavfsiz partiyali (write-off + kirim) tenglashtirish',
+      'Tahlilda to\'lov usullari, xodimlar, kategoriyalar va top mahsulotlar bo\'yicha savdo ulushi (%) ko\'rsatiladigan qilindi; AI Chat o\'zbekcha jonli nutq va kam qolgan tovarlar so\'rovini yaxshiroq tushunadigan qilindi',
+    ],
+  },
+  {
     id: '2026-12-04-1237',
     version: 'v1.34',
-    commit: BUILD_COMMIT,
+    commit: '1ee38d2',
     datetime: '2026-12-04 12:37',
     items: [
       'Katta partiya kirim (/api/invoice/submit) Bito proxy 50s timeout berganida asl batch kirim allaqachon saqlanganini tekshirmasdan barcha mahsulotlarni birma-bir qayta alohida kirim qilib yuboradigan jiddiy xato tuzatildi — endi idempotent tiklash (recoverCreatedPurchase) qo\'shildi va 1-talik zaxira sikli olib tashlandi',

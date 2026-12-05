@@ -33,6 +33,7 @@ import { SearchSelect } from './ui/search-select';
 import { suggestionChipClass } from '../lib/utils';
 import BarcodeScannerModal from './BarcodeScannerModal';
 import PackCalculator from './PackCalculator';
+import PaymentMethodPicker from './PaymentMethodPicker';
 import PluField from './PluField';
 
 interface Props {
@@ -46,6 +47,9 @@ export default function InvoiceTab({ meta, onRefreshMeta }: Props) {
   const [suggestedSups, setSuggestedSups] = useState<{ id: string; name: string }[]>([]);
   const [supplierId, setSupplierId] = useState<string>('none');
   const [discount, setDiscount] = useState<string>('0');
+  const [paymentMethodId, setPaymentMethodId] = useState<string>('none');
+  const [cashboxId, setCashboxId] = useState<string>('');
+  const [paidAmount, setPaidAmount] = useState<string>('');
   const [supHint, setSupHint] = useState('');
   const [analyzing, setAnalyzing] = useState(false);
   const [submitting, setSubmitting] = useState(false);
@@ -312,6 +316,7 @@ export default function InvoiceTab({ meta, onRefreshMeta }: Props) {
         created_products?: Record<string, string>;
         updated_products?: Product[];
         catalog_version?: string;
+        payment_warning?: string;
         purchase_id: string;
         count: number;
       }>('/api/invoice/submit', {
@@ -330,9 +335,13 @@ export default function InvoiceTab({ meta, onRefreshMeta }: Props) {
             purchase_price: it.purchase_price,
             selling_price: it.selling_price,
             category_id: it.category_id,
+            expiration_date: it.expiration_date || '',
           })),
           supplier_id: supplierId === 'none' ? '' : supplierId,
           discount: parseFloat(discount) || 0,
+          payment_method_id: paymentMethodId === 'none' ? '' : paymentMethodId,
+          cashbox_id: cashboxId,
+          paid_amount: parseFloat(paidAmount) || 0,
         }),
       });
       if (res.updated_products?.length) {
@@ -368,7 +377,12 @@ export default function InvoiceTab({ meta, onRefreshMeta }: Props) {
           (res.new_ok.length ? `\nYangi yaratildi: ${res.new_ok.join(', ')}` : '');
         setResultMsg(msg);
         toast.success('Bito.uz ga kiritildi', `${res.count} ta mahsulot muvaffaqiyatli saqlandi`);
+        if (res.payment_warning) {
+          toast.info("To'lov eslatmasi", res.payment_warning);
+        }
         setItems([]);
+        setPaymentMethodId('none');
+        setPaidAmount('');
       }
       syncCatalog(false);
     } catch (err: any) {
@@ -873,30 +887,44 @@ export default function InvoiceTab({ meta, onRefreshMeta }: Props) {
           </div>
 
           <Card>
-            <CardContent className="p-4 flex flex-wrap items-center justify-between gap-3">
-              <div>
-                <div className="text-xs text-zinc-500">Jami summa</div>
-                <div className="text-lg font-semibold">{fmt(totalSum - (parseFloat(discount) || 0))} so'm</div>
-              </div>
-              <div className="flex flex-wrap items-center gap-2">
-                <Button
-                  variant="outline"
-                  disabled={submitting}
-                  onClick={() => {
-                    setItems([]);
-                    setSuggestedSups([]);
-                    setSupHint('');
-                    setDiscount('0');
-                    setResultMsg('');
-                  }}
-                >
-                  <X className="h-4 w-4" />
-                  <span>Bekor qilish</span>
-                </Button>
-                <Button onClick={requestSubmitInvoice} disabled={submitting}>
-                  <CheckCircle2 className="h-4 w-4" />
-                  <span>{submitting ? 'Kiritilmoqda...' : 'Bito.uz ga kiritish'}</span>
-                </Button>
+            <CardContent className="p-4 flex flex-col gap-3">
+              <PaymentMethodPicker
+                meta={meta}
+                paymentMethodId={paymentMethodId}
+                onPaymentMethodChange={setPaymentMethodId}
+                cashboxId={cashboxId}
+                onCashboxChange={setCashboxId}
+                paidAmount={paidAmount}
+                onPaidAmountChange={setPaidAmount}
+                totalAmount={Math.max(0, totalSum - (parseFloat(discount) || 0))}
+              />
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div>
+                  <div className="text-xs text-zinc-500">Jami summa</div>
+                  <div className="text-lg font-semibold">{fmt(totalSum - (parseFloat(discount) || 0))} so'm</div>
+                </div>
+                <div className="flex flex-wrap items-center gap-2">
+                  <Button
+                    variant="outline"
+                    disabled={submitting}
+                    onClick={() => {
+                      setItems([]);
+                      setSuggestedSups([]);
+                      setSupHint('');
+                      setDiscount('0');
+                      setPaymentMethodId('none');
+                      setPaidAmount('');
+                      setResultMsg('');
+                    }}
+                  >
+                    <X className="h-4 w-4" />
+                    <span>Bekor qilish</span>
+                  </Button>
+                  <Button onClick={requestSubmitInvoice} disabled={submitting}>
+                    <CheckCircle2 className="h-4 w-4" />
+                    <span>{submitting ? 'Kiritilmoqda...' : 'Bito.uz ga kiritish'}</span>
+                  </Button>
+                </div>
               </div>
             </CardContent>
           </Card>

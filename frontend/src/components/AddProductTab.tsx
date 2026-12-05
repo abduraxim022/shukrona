@@ -8,7 +8,6 @@ import {
   getCatalogProductLocal,
   isCatalogReady,
   mergeCatalogProducts,
-  normSearch,
   patchCatalogProduct,
   searchCatalogLocal,
   suggestCategoriesForName,
@@ -24,6 +23,7 @@ import { SearchSelect } from './ui/search-select';
 import { isKgUnitObj, suggestionChipClass } from '../lib/utils';
 import BarcodeScannerModal from './BarcodeScannerModal';
 import PackCalculator from './PackCalculator';
+import PaymentMethodPicker from './PaymentMethodPicker';
 import PluField from './PluField';
 
 interface Props {
@@ -44,6 +44,7 @@ interface QueuedProduct {
   selling_price: number;
   category_id: string;
   category_name: string;
+  expiration_date?: string;
 }
 
 const QUEUE_KEY = 'shukrona_add_queue';
@@ -61,6 +62,7 @@ interface AddDraft {
   qty: string;
   cost: string;
   sell: string;
+  expirationDate: string;
   supplierId: string;
 }
 
@@ -91,8 +93,12 @@ export default function AddProductTab({ meta, onRefreshMeta }: Props) {
   const [qty, setQty] = useState<string>(d0.qty ?? '1');
   const [cost, setCost] = useState<string>(d0.cost ?? '');
   const [sell, setSell] = useState<string>(d0.sell ?? '');
+  const [expDate, setExpDate] = useState<string>(d0.expirationDate ?? '');
 
   const [supplierId, setSupplierId] = useState<string>(d0.supplierId ?? 'none');
+  const [paymentMethodId, setPaymentMethodId] = useState<string>('none');
+  const [cashboxId, setCashboxId] = useState<string>('');
+  const [paidAmount, setPaidAmount] = useState<string>('');
   const [queue, setQueue] = useState<QueuedProduct[]>(() => {
     try {
       return JSON.parse(localStorage.getItem(QUEUE_KEY) || '[]');
@@ -118,6 +124,7 @@ export default function AddProductTab({ meta, onRefreshMeta }: Props) {
   const [eqQty, setEqQty] = useState('');
   const [eqCost, setEqCost] = useState('');
   const [eqSell, setEqSell] = useState('');
+  const [eqExpDate, setEqExpDate] = useState('');
 
   const nameInputRef = useRef<HTMLInputElement>(null);
   const searchSeqRef = useRef(0);
@@ -143,6 +150,7 @@ export default function AddProductTab({ meta, onRefreshMeta }: Props) {
       qty,
       cost,
       sell,
+      expirationDate: expDate,
       supplierId,
     };
     try {
@@ -150,13 +158,16 @@ export default function AddProductTab({ meta, onRefreshMeta }: Props) {
     } catch {
       // Ignore quota exceeded
     }
-  }, [isNew, searchQ, selectedExisting, name, unitId, barcode, plu, categoryId, qty, cost, sell, supplierId]);
+  }, [isNew, searchQ, selectedExisting, name, unitId, barcode, plu, categoryId, qty, cost, sell, expDate, supplierId]);
 
   function selectProduct(p: Product) {
     searchSeqRef.current++;
-    selectedQueryRef.current = searchQ.trim();
+    selectedQueryRef.current = (searchQ || name).trim();
     setSearching(false);
+    setIsNew(false);
     setSelectedExisting(p);
+    setName(p.name);
+    setCategoryId(p.category_id || '');
     setCost(p.cost > 0 ? String(p.cost) : '');
     setSell(p.sell > 0 ? String(p.sell) : '');
     if (p.cost === 0 || !p.supplier_ids?.length) {
@@ -244,19 +255,12 @@ export default function AddProductTab({ meta, onRefreshMeta }: Props) {
   useEffect(() => {
     const prevQ = prevSearchQRef.current.trim();
     prevSearchQRef.current = searchQ;
-    if (isNew) return;
+    if (selectedExisting) return;
     const q = searchQ.trim();
     if (q !== prevQ) selectedQueryRef.current = '';
     if (!q) {
       searchSeqRef.current++;
       setMatches([]);
-      if (prevQ) setSelectedExisting(null);
-      return;
-    }
-    if (
-      selectedExisting &&
-      (selectedQueryRef.current === q || normSearch(selectedExisting.name) === normSearch(q) || selectedExisting.barcode === q)
-    ) {
       return;
     }
     if (isCatalogReady()) {
@@ -272,14 +276,11 @@ export default function AddProductTab({ meta, onRefreshMeta }: Props) {
       if (local.length > 0) {
         searchSeqRef.current++;
         setMatches(local);
-        if (local.length === 1) selectProduct(local[0]);
-        else setSelectedExisting(null);
         setSearching(false);
         return;
       }
       if (q.length < 2) {
         setMatches([]);
-        setSelectedExisting(null);
         return;
       }
       const t = setTimeout(() => { findExisting(q, false, true); }, 250);
@@ -288,7 +289,7 @@ export default function AddProductTab({ meta, onRefreshMeta }: Props) {
     if (q.length < 2) return;
     const t = setTimeout(() => { findExisting(q); }, 160);
     return () => clearTimeout(t);
-  }, [searchQ, isNew, catStatus.ready]);
+  }, [searchQ, selectedExisting, catStatus.ready]);
 
   useEffect(() => {
     if (!isCatalogReady()) return;
@@ -301,7 +302,7 @@ export default function AddProductTab({ meta, onRefreshMeta }: Props) {
     const costNum = parseFloat(cost) || 0;
     const sellNum = parseFloat(sell) || 0;
 
-    if (isNew) {
+    if (!selectedExisting) {
       if (!name.trim()) {
         const msg = 'Mahsulot nomini kiriting.';
         setStatusOk(false);
@@ -320,7 +321,6 @@ export default function AddProductTab({ meta, onRefreshMeta }: Props) {
       const catObj = meta.categories.find((c) => c.id === categoryId);
       const addedName = name.trim();
       setQueue((prev) => [
-        ...prev,
         {
           is_new: true,
           matched_id: '',
@@ -334,28 +334,28 @@ export default function AddProductTab({ meta, onRefreshMeta }: Props) {
           selling_price: sellNum,
           category_id: categoryId,
           category_name: catObj?.name || '',
+          expiration_date: expDate.trim() || undefined,
         },
+        ...prev,
       ]);
       setStatusOk(true);
       setStatus(`Ro'yxatga qo'shildi: ${addedName}`);
       toast.success("Ro'yxatga qo'shildi", addedName);
+      setIsNew(true);
       setName('');
+      setSearchQ('');
+      setMatches([]);
       setUnitId('');
       setBarcode('');
       setPlu('');
+      setCategoryId('');
       setQty('1');
       setCost('');
       setSell('');
+      setExpDate('');
       setPackResetKey((k) => k + 1);
       setTimeout(() => nameInputRef.current?.focus(), 50);
     } else {
-      if (!selectedExisting) {
-        const msg = 'Mavjud mahsulotni qidirib tanlang.';
-        setStatusOk(false);
-        setStatus(msg);
-        toast.error('Mahsulot tanlanmagan', msg);
-        return;
-      }
       if (qtyNum <= 0) {
         const msg = 'Miqdorni kiriting.';
         setStatusOk(false);
@@ -363,9 +363,9 @@ export default function AddProductTab({ meta, onRefreshMeta }: Props) {
         toast.error('Miqdor xato', msg);
         return;
       }
-      const addedName = selectedExisting.name;
+      const addedName = name.trim() || selectedExisting.name;
+      const catObj = meta.categories.find((c) => c.id === categoryId);
       setQueue((prev) => [
-        ...prev,
         {
           is_new: false,
           matched_id: selectedExisting.id,
@@ -377,20 +377,27 @@ export default function AddProductTab({ meta, onRefreshMeta }: Props) {
           unit_label: selectedExisting.unit,
           purchase_price: costNum,
           selling_price: sellNum,
-          category_id: selectedExisting.category_id,
-          category_name: selectedExisting.category_name,
+          category_id: categoryId,
+          category_name: catObj?.name || selectedExisting.category_name || '',
+          expiration_date: expDate.trim() || undefined,
         },
+        ...prev,
       ]);
       setStatusOk(true);
       setStatus(`Ro'yxatga qo'shildi: ${addedName} (+${qtyNum})`);
       toast.success("Ro'yxatga qo'shildi", `${addedName} (+${qtyNum} ${selectedExisting.unit})`);
+      setIsNew(true);
+      setName('');
       setSearchQ('');
       setMatches([]);
       setSelectedExisting(null);
+      setCategoryId('');
       setQty('1');
       setCost('');
       setSell('');
+      setExpDate('');
       setPackResetKey((k) => k + 1);
+      setTimeout(() => nameInputRef.current?.focus(), 50);
     }
   }
 
@@ -406,6 +413,7 @@ export default function AddProductTab({ meta, onRefreshMeta }: Props) {
     setEqQty(String(it.quantity));
     setEqCost(it.purchase_price > 0 ? String(it.purchase_price) : '');
     setEqSell(it.selling_price > 0 ? String(it.selling_price) : '');
+    setEqExpDate(it.expiration_date || '');
   }
 
   function saveQueueEdit() {
@@ -415,7 +423,7 @@ export default function AddProductTab({ meta, onRefreshMeta }: Props) {
     const qtyVal = parseFloat(eqQty) || 0;
     const costVal = parseFloat(eqCost) || 0;
     const sellVal = parseFloat(eqSell) || 0;
-    if (cur.is_new && !eqName.trim()) {
+    if (!eqName.trim()) {
       toast.error('Nom kiritilmadi', 'Mahsulot nomini kiriting.');
       return;
     }
@@ -431,16 +439,17 @@ export default function AddProductTab({ meta, onRefreshMeta }: Props) {
     const catObj = meta.categories.find((c) => c.id === eqCategoryId);
     const nextItem: QueuedProduct = {
       ...cur,
-      ai_name: cur.is_new ? eqName.trim() : cur.ai_name,
+      ai_name: eqName.trim(),
       unit_id: cur.is_new ? eqUnitId : cur.unit_id,
       unit_label: cur.is_new ? (unitObj?.short_name || unitObj?.name || cur.unit_label) : cur.unit_label,
-      category_id: cur.is_new ? eqCategoryId : cur.category_id,
-      category_name: cur.is_new ? (catObj?.name || '') : cur.category_name,
+      category_id: eqCategoryId,
+      category_name: catObj?.name || '',
       barcode: cur.is_new ? eqBarcode.trim() : cur.barcode,
       plu: cur.is_new ? (isKgUnitObj(unitObj) ? eqPlu.trim() : '') : cur.plu,
       quantity: qtyVal,
       purchase_price: costVal,
       selling_price: sellVal,
+      expiration_date: eqExpDate.trim() || undefined,
     };
     setQueue((prev) => prev.map((it, i) => (i === editingIdx ? nextItem : it)));
     toast.success("Ro'yxatdagi mahsulot yangilandi", nextItem.ai_name);
@@ -468,6 +477,7 @@ export default function AddProductTab({ meta, onRefreshMeta }: Props) {
         created_products?: Record<string, string>;
         updated_products?: Product[];
         catalog_version?: string;
+        payment_warning?: string;
         count: number;
       }>('/api/invoice/submit', {
         method: 'POST',
@@ -485,9 +495,13 @@ export default function AddProductTab({ meta, onRefreshMeta }: Props) {
             purchase_price: q.purchase_price,
             selling_price: q.selling_price,
             category_id: q.category_id,
+            expiration_date: q.expiration_date || '',
           })),
           supplier_id: supplierId === 'none' ? '' : supplierId,
           discount: 0,
+          payment_method_id: paymentMethodId === 'none' ? '' : paymentMethodId,
+          cashbox_id: cashboxId,
+          paid_amount: parseFloat(paidAmount) || 0,
         }),
       });
       if (res.updated_products?.length) {
@@ -509,10 +523,15 @@ export default function AddProductTab({ meta, onRefreshMeta }: Props) {
       } else {
         setQueue([]);
         setSupplierId('none');
+        setPaymentMethodId('none');
+        setPaidAmount('');
         setStatusOk(true);
         const msg = `Bitoga yuklandi: ${res.count || queue.length} ta mahsulot.`;
         setStatus(msg);
         toast.success('Bitoga yuklandi', `${res.count || queue.length} ta mahsulot muvaffaqiyatli kiritildi`);
+        if (res.payment_warning) {
+          toast.info("To'lov eslatmasi", res.payment_warning);
+        }
       }
       syncCatalog(false);
     } catch (e: any) {
@@ -594,160 +613,173 @@ export default function AddProductTab({ meta, onRefreshMeta }: Props) {
 
   return (
     <div className="flex flex-col gap-3">
-      <div className="flex items-center gap-1.5">
-        <Button
-          variant={isNew ? 'default' : 'outline'}
-          size="sm"
-          className="rounded-full"
-          onClick={() => setIsNew(true)}
-        >
-          <Plus className="h-3.5 w-3.5" />
-          <span>Yangi mahsulot</span>
-        </Button>
-        <Button
-          variant={!isNew ? 'default' : 'outline'}
-          size="sm"
-          className="rounded-full"
-          onClick={() => setIsNew(false)}
-        >
-          <Search className="h-3.5 w-3.5" />
-          <span>Mavjudga qo'shish</span>
-        </Button>
-      </div>
-
       <Card>
         <CardContent className="p-4 flex flex-col gap-3">
-          {!isNew ? (
-            <div className="flex flex-col gap-2">
-              <label className="text-xs font-medium text-zinc-500">Mahsulot nomi yoki shtrix-kod</label>
-              <div className="flex gap-2">
-                <div className="relative flex-1 min-w-0">
-                  <Input
-                    placeholder="Yozing yoki skanerlang..."
-                    value={searchQ}
-                    onChange={(e) => setSearchQ(e.target.value)}
-                    onKeyDown={(e) => e.key === 'Enter' && findExisting()}
-                    className={searchQ ? 'pr-8' : ''}
-                  />
-                  {searchQ && (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        selectedQueryRef.current = '';
-                        setSearchQ('');
-                        setMatches([]);
-                        setSelectedExisting(null);
-                      }}
-                      title="Tozalash"
-                      aria-label="Qidiruvni tozalash"
-                      className="absolute right-2 top-1/2 -translate-y-1/2 p-1 rounded-full text-zinc-400 hover:text-zinc-700 dark:hover:text-zinc-200 cursor-pointer"
-                    >
-                      <X className="h-3.5 w-3.5" />
-                    </button>
-                  )}
-                </div>
-                <Button variant="outline" size="icon" onClick={() => setScanTarget('search')} title="Kamera skaneri">
-                  <Camera className="h-4 w-4" />
-                </Button>
-              </div>
-              {searching && <span className="text-xs text-zinc-400">Qidirilmoqda...</span>}
-              {!searching && matches.length > 0 && !selectedExisting && (
-                <div className="flex flex-col gap-1 max-h-40 overflow-y-auto border border-zinc-200 dark:border-zinc-800 rounded-lg p-1 bg-zinc-50 dark:bg-zinc-950">
-                  {matches.slice(0, 6).map((m) => (
-                    <button
-                      key={m.id}
-                      type="button"
-                      onClick={() => selectProduct(m)}
-                      className="text-left rounded-md px-2.5 py-2 text-xs bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 hover:bg-zinc-100 dark:hover:bg-zinc-800 cursor-pointer flex items-center justify-between gap-2"
-                    >
-                      <span className="font-medium text-zinc-900 dark:text-zinc-100 truncate">{m.name}</span>
-                      <span className="text-zinc-500 dark:text-zinc-400 shrink-0">{m.stock} {m.unit}</span>
-                    </button>
-                  ))}
-                </div>
-              )}
-              {selectedExisting && (
-                <div className="rounded-lg border border-emerald-200 dark:border-emerald-900/60 bg-emerald-50/50 dark:bg-emerald-950/30 p-2.5 flex flex-col gap-2 text-xs">
-                  <div className="flex items-center justify-between gap-2">
-                    <div>
-                      <div className="font-semibold text-zinc-900 dark:text-zinc-100">{selectedExisting.name}</div>
-                      <div className="text-zinc-600 dark:text-zinc-300">
-                        Qoldiq: {selectedExisting.stock} {selectedExisting.unit}
-                        {selectedExisting.category_name ? ` • ${selectedExisting.category_name}` : ''}
-                        {selectedExisting.barcode ? ` • ${selectedExisting.barcode}` : ''}
-                      </div>
+          {selectedExisting ? (
+            <>
+              <div className="rounded-lg border border-emerald-200 dark:border-emerald-900/60 bg-emerald-50/50 dark:bg-emerald-950/30 p-2.5 flex flex-col gap-2 text-xs">
+                <div className="flex items-center justify-between gap-2">
+                  <div>
+                    <div className="flex items-center gap-1.5">
+                      <Badge variant="success">Mavjud</Badge>
+                      <span className="font-semibold text-zinc-900 dark:text-zinc-100">{selectedExisting.name}</span>
                     </div>
-                    <Button
-                      variant="ghost"
-                      size="sm"
-                      onClick={() => {
-                        selectedQueryRef.current = '';
-                        setSelectedExisting(null);
-                        if (!matches.length && searchQ.trim()) findExisting(searchQ);
-                      }}
-                    >
-                      Almashtirish
-                    </Button>
+                    <div className="text-zinc-600 dark:text-zinc-300 mt-0.5">
+                      Qoldiq: {selectedExisting.stock} {selectedExisting.unit}
+                      {selectedExisting.category_name ? ` • ${selectedExisting.category_name}` : ''}
+                      {selectedExisting.barcode ? ` • ${selectedExisting.barcode}` : ''}
+                    </div>
                   </div>
-
-                  {existingCatSuggestions.length > 0 && (
-                    <div className="flex flex-wrap items-center gap-1.5 pt-1.5 border-t border-emerald-200/70 dark:border-emerald-900/50">
-                      <span className="inline-flex items-center gap-1 text-[11px] text-zinc-500 dark:text-zinc-400 mr-0.5">
-                        <Sparkles className="h-3 w-3" /> Kategoriya:
-                      </span>
-                      {existingCatSuggestions.map((c) => {
-                        const active = selectedExisting.category_id === c.id;
-                        return (
-                          <button
-                            key={c.id}
-                            type="button"
-                            disabled={savingCatId || active}
-                            onClick={() => assignCategoryToExisting(c.id, c.name)}
-                            className={suggestionChipClass(active)}
-                          >
-                            {c.name}
-                          </button>
-                        );
-                      })}
-                    </div>
-                  )}
-
-                  {supplierCtx.suggested.length > 0 && (
-                    <div className="flex flex-wrap items-center gap-1.5">
-                      <span className="inline-flex items-center gap-1 text-[11px] text-zinc-500 dark:text-zinc-400 mr-0.5">
-                        <Sparkles className="h-3 w-3" /> Taminotchi:
-                      </span>
-                      {supplierCtx.suggested.map((s) => {
-                        const active = supplierId === s.id;
-                        return (
-                          <button
-                            key={s.id}
-                            type="button"
-                            onClick={() => setSupplierId(s.id)}
-                            className={suggestionChipClass(active)}
-                          >
-                            {s.name}
-                          </button>
-                        );
-                      })}
-                    </div>
-                  )}
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    onClick={() => {
+                      selectedQueryRef.current = '';
+                      setSelectedExisting(null);
+                      setIsNew(true);
+                      if (!matches.length && searchQ.trim()) findExisting(searchQ);
+                    }}
+                  >
+                    Yangi / Almashtirish
+                  </Button>
                 </div>
-              )}
-            </div>
+
+                {existingCatSuggestions.length > 0 && (
+                  <div className="flex flex-wrap items-center gap-1.5 pt-1.5 border-t border-emerald-200/70 dark:border-emerald-900/50">
+                    <span className="inline-flex items-center gap-1 text-[11px] text-zinc-500 dark:text-zinc-400 mr-0.5">
+                      <Sparkles className="h-3 w-3" /> Kategoriya:
+                    </span>
+                    {existingCatSuggestions.map((c) => {
+                      const active = categoryId === c.id;
+                      return (
+                        <button
+                          key={c.id}
+                          type="button"
+                          disabled={savingCatId}
+                          onClick={() => {
+                            setCategoryId(c.id);
+                            assignCategoryToExisting(c.id, c.name);
+                          }}
+                          className={suggestionChipClass(active)}
+                        >
+                          {c.name}
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
+
+                {supplierCtx.suggested.length > 0 && (
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <span className="inline-flex items-center gap-1 text-[11px] text-zinc-500 dark:text-zinc-400 mr-0.5">
+                      <Sparkles className="h-3 w-3" /> Taminotchi:
+                    </span>
+                    {supplierCtx.suggested.map((s) => {
+                      const active = supplierId === s.id;
+                      return (
+                        <button
+                          key={s.id}
+                          type="button"
+                          onClick={() => setSupplierId(s.id)}
+                          className={suggestionChipClass(active)}
+                        >
+                          {s.name}
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                <div>
+                  <label className="text-xs font-medium text-zinc-500 mb-1 block">Mahsulot nomi (tahrirlash mumkin)</label>
+                  <Input
+                    value={name}
+                    onChange={(e) => {
+                      const v = e.target.value;
+                      setName(v ? v[0].toUpperCase() + v.slice(1) : '');
+                    }}
+                  />
+                </div>
+                <div>
+                  <label className="text-xs font-medium text-zinc-500 mb-1 block">Kategoriya (tahrirlash mumkin)</label>
+                  <SearchSelect
+                    value={categoryId}
+                    onChange={setCategoryId}
+                    emptyOption={{ value: '', label: 'Kategoriyasiz' }}
+                    options={meta.categories.map((c) => ({ value: c.id, label: c.name }))}
+                    searchPlaceholder="Kategoriya qidirish..."
+                  />
+                </div>
+              </div>
+            </>
           ) : (
             <>
-              <div>
-                <label className="text-xs font-medium text-zinc-500 mb-1 block">Mahsulot nomi *</label>
-                <Input
-                  ref={nameInputRef}
-                  placeholder="Masalan: Andalus kolbasa 1kg"
-                  value={name}
-                  onChange={(e) => {
-                    const v = e.target.value;
-                    setName(v ? v[0].toUpperCase() + v.slice(1) : '');
-                  }}
-                />
+              <div className="flex flex-col gap-2">
+                <div className="flex items-center justify-between gap-2">
+                  <label className="text-xs font-medium text-zinc-500">Mahsulot nomi yoki shtrix-kod *</label>
+                  <span className="text-[11px] text-zinc-400 flex items-center gap-1">
+                    <Search className="h-3 w-3" /> Avtomatik qidiradi
+                  </span>
+                </div>
+                <div className="flex gap-2">
+                  <div className="relative flex-1 min-w-0">
+                    <Input
+                      ref={nameInputRef}
+                      placeholder="Nom yozing yoki shtrix-kod skanerlang..."
+                      value={name}
+                      onChange={(e) => {
+                        const raw = e.target.value;
+                        const formatted = raw && !/^\d/.test(raw) ? raw[0].toUpperCase() + raw.slice(1) : raw;
+                        setName(formatted);
+                        setSearchQ(formatted);
+                      }}
+                      onKeyDown={(e) => e.key === 'Enter' && findExisting(name)}
+                      className={name ? 'pr-8' : ''}
+                    />
+                    {name && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          selectedQueryRef.current = '';
+                          setName('');
+                          setSearchQ('');
+                          setMatches([]);
+                          setSelectedExisting(null);
+                        }}
+                        title="Tozalash"
+                        aria-label="Tozalash"
+                        className="absolute right-2 top-1/2 -translate-y-1/2 p-1 rounded-full text-zinc-400 hover:text-zinc-700 dark:hover:text-zinc-200 cursor-pointer"
+                      >
+                        <X className="h-3.5 w-3.5" />
+                      </button>
+                    )}
+                  </div>
+                  <Button variant="outline" size="icon" onClick={() => setScanTarget('search')} title="Kamera skaneri">
+                    <Camera className="h-4 w-4" />
+                  </Button>
+                </div>
+
+                {searching && <span className="text-xs text-zinc-400">Ombordan tekshirilmoqda...</span>}
+                {!searching && matches.length > 0 && (
+                  <div className="flex flex-col gap-1 max-h-40 overflow-y-auto border border-zinc-200 dark:border-zinc-800 rounded-lg p-1.5 bg-zinc-50 dark:bg-zinc-950">
+                    <div className="text-[11px] text-zinc-500 px-1 flex items-center justify-between">
+                      <span>Omborda o'xshash mahsulot topildi (tanlang yoki yangi yarating):</span>
+                    </div>
+                    {matches.slice(0, 6).map((m) => (
+                      <button
+                        key={m.id}
+                        type="button"
+                        onClick={() => selectProduct(m)}
+                        className="text-left rounded-md px-2.5 py-2 text-xs bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 hover:bg-zinc-100 dark:hover:bg-zinc-800 cursor-pointer flex items-center justify-between gap-2"
+                      >
+                        <span className="font-medium text-zinc-900 dark:text-zinc-100 truncate">{m.name}</span>
+                        <span className="text-zinc-500 dark:text-zinc-400 shrink-0">{m.stock} {m.unit}</span>
+                      </button>
+                    ))}
+                  </div>
+                )}
               </div>
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
@@ -828,7 +860,7 @@ export default function AddProductTab({ meta, onRefreshMeta }: Props) {
             </>
           )}
 
-          <div className="grid grid-cols-3 gap-2">
+          <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
             <div>
               <label className="text-xs font-medium text-zinc-500 mb-1 block">Miqdor</label>
               <Input type="number" placeholder="1" value={qty} onChange={(e) => setQty(e.target.value)} />
@@ -840,6 +872,10 @@ export default function AddProductTab({ meta, onRefreshMeta }: Props) {
             <div>
               <label className="text-xs font-medium text-zinc-500 mb-1 block">Sotish</label>
               <Input type="number" placeholder="0" value={sell} onChange={(e) => setSell(e.target.value)} />
+            </div>
+            <div>
+              <label className="text-xs font-medium text-zinc-500 mb-1 block">Yaroqlilik muddati</label>
+              <Input type="date" value={expDate} onChange={(e) => setExpDate(e.target.value)} />
             </div>
           </div>
 
@@ -912,6 +948,8 @@ export default function AddProductTab({ meta, onRefreshMeta }: Props) {
                       {it.purchase_price > 0 ? ` • Kelish: ${fmt(it.purchase_price)}` : ''}
                       {it.purchase_price > 0 && it.quantity > 0 ? ` • Jami: ${fmt(it.quantity * it.purchase_price)} so'm` : ''}
                       {it.selling_price > 0 ? ` • Sotish: ${fmt(it.selling_price)}` : ''}
+                      {it.category_name ? ` • ${it.category_name}` : ''}
+                      {it.expiration_date ? ` • Muddat: ${it.expiration_date}` : ''}
                       {it.barcode ? ` • ${it.barcode}` : ''}
                     </div>
                   </div>
@@ -987,6 +1025,17 @@ export default function AddProductTab({ meta, onRefreshMeta }: Props) {
               />
             </div>
 
+            <PaymentMethodPicker
+              meta={meta}
+              paymentMethodId={paymentMethodId}
+              onPaymentMethodChange={setPaymentMethodId}
+              cashboxId={cashboxId}
+              onCashboxChange={setCashboxId}
+              paidAmount={paidAmount}
+              onPaidAmountChange={setPaidAmount}
+              totalAmount={totalQueueSum}
+            />
+
             <div className="flex items-center justify-between pt-1">
               <div className="text-xs text-zinc-500 dark:text-zinc-400">
                 Jami: <b className="text-zinc-900 dark:text-zinc-100 text-sm">{fmt(totalQueueSum)} so'm</b>
@@ -1018,18 +1067,19 @@ export default function AddProductTab({ meta, onRefreshMeta }: Props) {
               </Button>
             </div>
 
+            <div>
+              <label className="text-xs font-medium text-zinc-500 dark:text-zinc-400 mb-1 block">Mahsulot nomi *</label>
+              <Input
+                value={eqName}
+                onChange={(e) => {
+                  const v = e.target.value;
+                  setEqName(v ? v[0].toUpperCase() + v.slice(1) : '');
+                }}
+              />
+            </div>
+
             {queue[editingIdx].is_new ? (
               <>
-                <div>
-                  <label className="text-xs font-medium text-zinc-500 dark:text-zinc-400 mb-1 block">Mahsulot nomi *</label>
-                  <Input
-                    value={eqName}
-                    onChange={(e) => {
-                      const v = e.target.value;
-                      setEqName(v ? v[0].toUpperCase() + v.slice(1) : '');
-                    }}
-                  />
-                </div>
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                   <div>
                     <label className="text-xs font-medium text-zinc-500 dark:text-zinc-400 mb-1 block">O'lchov birligi *</label>
@@ -1088,13 +1138,19 @@ export default function AddProductTab({ meta, onRefreshMeta }: Props) {
                 )}
               </>
             ) : (
-              <div className="rounded-lg border border-zinc-200 dark:border-zinc-800 bg-zinc-50 dark:bg-zinc-950/60 px-3 py-2 text-xs">
-                <div className="font-semibold text-zinc-900 dark:text-zinc-100">{queue[editingIdx].ai_name}</div>
-                <div className="text-zinc-500 dark:text-zinc-400">Omborda mavjud ({queue[editingIdx].unit_label})</div>
+              <div>
+                <label className="text-xs font-medium text-zinc-500 dark:text-zinc-400 mb-1 block">Kategoriya</label>
+                <SearchSelect
+                  value={eqCategoryId}
+                  onChange={setEqCategoryId}
+                  emptyOption={{ value: '', label: 'Kategoriyasiz' }}
+                  options={meta.categories.map((c) => ({ value: c.id, label: c.name }))}
+                  searchPlaceholder="Kategoriya qidirish..."
+                />
               </div>
             )}
 
-            <div className="grid grid-cols-3 gap-2">
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
               <div>
                 <label className="text-xs font-medium text-zinc-500 dark:text-zinc-400 mb-1 block">Miqdor</label>
                 <Input type="number" value={eqQty} onChange={(e) => setEqQty(e.target.value)} />
@@ -1106,6 +1162,10 @@ export default function AddProductTab({ meta, onRefreshMeta }: Props) {
               <div>
                 <label className="text-xs font-medium text-zinc-500 dark:text-zinc-400 mb-1 block">Sotish</label>
                 <Input type="number" placeholder="0" value={eqSell} onChange={(e) => setEqSell(e.target.value)} />
+              </div>
+              <div>
+                <label className="text-xs font-medium text-zinc-500 dark:text-zinc-400 mb-1 block">Yaroqlilik muddati</label>
+                <Input type="date" value={eqExpDate} onChange={(e) => setEqExpDate(e.target.value)} />
               </div>
             </div>
 
@@ -1198,7 +1258,9 @@ export default function AddProductTab({ meta, onRefreshMeta }: Props) {
             } else if (scanTarget === 'editQueue') {
               setEqBarcode(code);
             } else {
+              setName(code);
               setSearchQ(code);
+              setBarcode(code);
               findExisting(code, true);
             }
             setScanTarget(null);

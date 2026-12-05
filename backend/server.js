@@ -91,6 +91,7 @@ async function enrichProduct(it, whNames, catMap, supMap, opts = true) {
     barcodes,
     plu: bito.extractPlu(it),
     stock: bito.extractStock(it),
+    min_stock: bito.extractMinStock(it),
     unit: bito.extractUnitName(it),
     breakdown: bito.extractStockBreakdown(it, whNames),
     cost,
@@ -148,14 +149,20 @@ app.get('/api/auth/check', (req, res) => {
 app.get('/api/meta', requireAuth, async (req, res) => {
   try {
     const force = req.query.force === '1';
-    const { whNames, cats, sups, units } = await getMaps(force);
+    const [{ whNames, cats, sups, units }, paymentMethods, cashboxes] = await Promise.all([
+      getMaps(force),
+      bito.getPaymentMethods(force).catch(() => []),
+      bito.getCashboxes(force).catch(() => []),
+    ]);
     res.json({
       org_id: bito.ORG_ID,
       warehouse_id: bito.WAREHOUSE_ID,
       warehouse_name: whNames[bito.WAREHOUSE_ID] || 'Shukrona Premium',
-      categories: cats.map((c) => ({ id: c._id || c.id, name: c.name || '' })),
-      suppliers: sups.map((s) => ({ id: s._id || s.id, name: s.name || '' })),
+      categories: cats.map((c) => ({ id: c._id || c.id, name: c.name || '', item_count: Number(c.item_count || 0) })),
+      suppliers: sups.map((s) => ({ id: s._id || s.id, name: s.name || '', phone: s.phone_number || '' })),
       units: units.map((u) => ({ id: u._id || u.id, name: u.name || '', short_name: u.short_name || '' })),
+      payment_methods: paymentMethods.map((m) => ({ id: m._id || m.id, name: m.name || '', type: m.type || 'cashless' })),
+      cashboxes: cashboxes.map((c) => ({ id: c._id || c.id, name: c.name || '', type: c.type || 'ordinary' })),
     });
   } catch (e) {
     res.status(500).json({ detail: e.message });
@@ -488,9 +495,67 @@ app.post('/api/suppliers/create', requireAuth, async (req, res) => {
   }
 });
 
+app.post('/api/suppliers/update', requireAuth, async (req, res) => {
+  try {
+    const { id, name, phone } = req.body || {};
+    if (!id) return res.status(400).json({ detail: 'Ta\'minotchi ID topilmadi' });
+    res.json({ ok: true, data: await bito.updateSupplier(id, { newName: name ?? null, phone: phone ?? null }) });
+  } catch (e) {
+    res.status(500).json({ detail: e.message });
+  }
+});
+
+app.post('/api/suppliers/delete', requireAuth, async (req, res) => {
+  try {
+    const { id } = req.body || {};
+    if (!id) return res.status(400).json({ detail: 'Ta\'minotchi ID topilmadi' });
+    await bito.deleteSupplier(id);
+    res.json({ ok: true });
+  } catch (e) {
+    res.status(400).json({ detail: e.message });
+  }
+});
+
 app.post('/api/categories/create', requireAuth, async (req, res) => {
   try {
     res.json({ ok: true, data: await bito.createCategory(req.body.name) });
+  } catch (e) {
+    res.status(500).json({ detail: e.message });
+  }
+});
+
+app.post('/api/categories/update', requireAuth, async (req, res) => {
+  try {
+    const { id, name } = req.body || {};
+    if (!id || !String(name || '').trim()) return res.status(400).json({ detail: 'Kategoriya ID va nomini kiriting' });
+    res.json({ ok: true, data: await bito.updateCategoryName(id, name) });
+  } catch (e) {
+    res.status(500).json({ detail: e.message });
+  }
+});
+
+app.post('/api/categories/delete', requireAuth, async (req, res) => {
+  try {
+    const { id } = req.body || {};
+    if (!id) return res.status(400).json({ detail: 'Kategoriya ID topilmadi' });
+    await bito.deleteCategory(id);
+    res.json({ ok: true });
+  } catch (e) {
+    res.status(400).json({ detail: e.message });
+  }
+});
+
+// ── Inventory (Invertizatsiya) ──
+app.post('/api/inventory/reconcile', requireAuth, async (req, res) => {
+  try {
+    const { items = [], note = '' } = req.body || {};
+    if (!Array.isArray(items) || !items.length) {
+      return res.status(400).json({ detail: "Inventarizatsiya ro'yxati bo'sh" });
+    }
+    const cleanNote = String(note || '').trim() || `Invertizatsiya ${new Date(Date.now() + 5 * 3600 * 1000).toISOString().slice(0, 10)}`;
+    const out = await bito.reconcileInventory(items, cleanNote);
+    const updated_products = await buildUpdatedProducts(out.touched_ids);
+    res.json({ ok: true, ...out, updated_products, catalog_version: bito.getCatalogVersion() });
   } catch (e) {
     res.status(500).json({ detail: e.message });
   }
@@ -610,7 +675,7 @@ app.post('/api/invoice/analyze', requireAuth, upload.single('file'), async (req,
 
 app.post('/api/invoice/submit', requireAuth, async (req, res) => {
   try {
-    const { items = [], supplier_id = '', discount = 0 } = req.body || {};
+    const { items = [], supplier_id = '', discount = 0, payment_method_id = '', cashbox_id = '', paid_amount = 0 } = req.body || {};
     if (!Array.isArray(items) || !items.length) {
       return res.status(400).json({ detail: "Yuklash uchun mahsulotlar ro'yxati bo'sh" });
     }
@@ -658,6 +723,21 @@ app.post('/api/invoice/submit', requireAuth, async (req, res) => {
           failedIndices.push(idx);
           continue;
         }
+      } else if (pid) {
+        const cur = bito.getCachedProductById(pid);
+        const nextName = String(it.ai_name || '').trim();
+        const nextCat = String(it.category_id || '').trim();
+        const curName = cur?.name || '';
+        const curCat = cur?.category_id || cur?.category?._id || '';
+        const nameChanged = nextName && curName && bito.toLatin(nextName) !== bito.toLatin(curName);
+        const catChanged = nextCat && nextCat !== curCat;
+        if (nameChanged || catChanged) {
+          await bito.updateProduct(pid, {
+            ...(nameChanged ? { newName: nextName } : {}),
+            ...(catChanged ? { newCategoryId: nextCat } : {}),
+          }).catch(() => {});
+          touchedIds.push(pid);
+        }
       }
       const qtyNum = Number(it.quantity) || 0;
       if (pid && qtyNum > 0) {
@@ -668,6 +748,7 @@ app.post('/api/invoice/submit', requireAuth, async (req, res) => {
           amount: qtyNum,
           cost: Math.max(0, Number(it.purchase_price) || 0),
           selling_price: Math.max(0, Number(it.selling_price) || 0),
+          ...(it.expiration_date ? { expiration_date: String(it.expiration_date).trim() } : {}),
         });
       }
     }
@@ -685,6 +766,8 @@ app.post('/api/invoice/submit', requireAuth, async (req, res) => {
 
     let purchaseId = null;
     let purchaseCount = 0;
+    let paymentWarning = '';
+    let paidRecorded = 0;
     const sidClean = !supplier_id || supplier_id === 'none' ? '' : supplier_id;
     const discNum = Number(discount || 0);
 
@@ -699,6 +782,25 @@ app.post('/api/invoice/submit', requireAuth, async (req, res) => {
         purchaseId = pRes._id || pRes.id || null;
         purchaseCount = supplyEntries.length;
         for (const s of supplyEntries) touchedIds.push(s.product_id);
+
+        if (payment_method_id && payment_method_id !== 'none' && pRes?.invoice?._id) {
+          const totalToPay = Number(pRes.invoice.to_be_paid || 0);
+          const payAmt = Number(paid_amount || 0) > 0 ? Number(paid_amount) : totalToPay;
+          if (payAmt > 0) {
+            try {
+              await bito.payPurchaseExpense({
+                invoiceId: pRes.invoice._id,
+                supplierId: sidClean,
+                amount: payAmt,
+                paymentMethodId: payment_method_id,
+                cashboxId: cashbox_id || '',
+              });
+              paidRecorded = payAmt;
+            } catch (payErr) {
+              paymentWarning = `Kirim saqlandi, lekin to'lov yozilmadi: ${payErr.message}`;
+            }
+          }
+        }
       } catch (batchErr) {
         for (const s of supplyEntries) failedIndices.push(s.idx);
         const updated_products = await buildUpdatedProducts(touchedIds);
@@ -737,6 +839,8 @@ app.post('/api/invoice/submit', requireAuth, async (req, res) => {
       failed_indices: [...new Set(failedIndices)],
       created_products: Object.fromEntries(createdMap),
       purchase_id: purchaseId,
+      paid_amount: paidRecorded,
+      ...(paymentWarning ? { payment_warning: paymentWarning } : {}),
       count: purchaseCount || newOk.length,
       updated_products,
       catalog_version: bito.getCatalogVersion(),
@@ -886,6 +990,24 @@ async function handleSingleChatAction(intent, { text, reqBody, whNames, catMap, 
     );
     if (!enriched.length) return { reply: `"${q}" bo'yicha omborda mahsulot topilmadi.` };
     return { reply: `"${q}" bo'yicha natijalar:`, products: enriched, last_product: enriched[0] };
+  }
+
+  if (action === 'low_stock') {
+    const thresh = Math.max(0, Number(intent.threshold ?? 5));
+    const all = await bito.getAllProductsCached();
+    const low = all
+      .filter((it) => bito.extractStock(it) <= thresh)
+      .sort((a, b) => bito.extractStock(a) - bito.extractStock(b))
+      .slice(0, 12);
+    const enriched = await Promise.all(
+      low.map((it) => enrichProduct(it, whNames, catMap, supMap, { withDetails: true, needSupplier: false, needCostFallback: false }))
+    );
+    return {
+      reply: enriched.length
+        ? `Qoldig'i ${thresh} va undan kam mahsulotlar (${enriched.length} ta ko'rsatildi):`
+        : `Qoldig'i ${thresh} dan kam mahsulot topilmadi.`,
+      products: enriched,
+    };
   }
 
   if (action === 'check_plu' || action === 'latest_plu') {
@@ -1291,9 +1413,11 @@ app.post('/api/chat', requireAuth, async (req, res) => {
     const text = String(req.body?.message || '').trim();
     if (!text) return res.json({ reply: 'Xabar yozing.' });
 
+    const { cats, sups } = await getMaps().catch(() => ({ cats: [], sups: [] }));
+    const metaCtx = { categories: cats.map((c) => c.name), suppliers: sups.map((s) => s.name) };
     let parsed;
     try {
-      parsed = await ai.aiChatIntent(text, req.body?.history || [], req.body?.last_product || null);
+      parsed = await ai.aiChatIntent(text, req.body?.history || [], req.body?.last_product || null, metaCtx);
     } catch {
       parsed = { action: 'reply', text: "AI vaqtincha band, qayta urinib ko'ring." };
     }
@@ -1317,8 +1441,10 @@ app.post('/api/chat/voice', requireAuth, upload.single('audio'), async (req, res
       if (req.body?.last_product) lastProduct = JSON.parse(req.body.last_product);
     } catch { /* ignore */ }
 
+    const { cats, sups } = await getMaps().catch(() => ({ cats: [], sups: [] }));
+    const metaCtx = { categories: cats.map((c) => c.name), suppliers: sups.map((s) => s.name) };
     const mimeType = (req.file.mimetype || 'audio/webm').split(';')[0].trim();
-    const voiceRes = await ai.aiVoiceChatIntent(req.file.buffer, mimeType, history, lastProduct);
+    const voiceRes = await ai.aiVoiceChatIntent(req.file.buffer, mimeType, history, lastProduct, metaCtx);
     const transcript = String(voiceRes?.transcript || '').trim() || '(Ovozli buyruq)';
     const intent = voiceRes?.intent || { action: 'reply', text: 'Ovozli xabarni tushunmadim, qayta urinib ko\'ring.' };
     const chatOut = await runParsedChat(intent, transcript, { last_product: lastProduct });

@@ -1,10 +1,11 @@
 import { useEffect, useRef, useState } from 'react';
-import { Barcode, Camera, Factory, Folder, Hash, Pencil, RefreshCw, Search, Sparkles, X } from 'lucide-react';
+import { AlertTriangle, Barcode, Camera, Factory, Folder, Hash, Pencil, RefreshCw, Search, Settings2, Sparkles, X } from 'lucide-react';
 import { apiFetch, fmt } from '../api';
 import type { MetaData, Product } from '../api';
 import {
   findCatalogBarcodeLocal,
   getCatalogProductLocal,
+  getLowStockCatalogLocal,
   isCatalogReady,
   mergeCatalogProducts,
   searchCatalogLocal,
@@ -18,6 +19,7 @@ import { Card, CardContent } from './ui/card';
 import { Input } from './ui/input';
 import { SearchSelect } from './ui/search-select';
 import BarcodeScannerModal from './BarcodeScannerModal';
+import CatalogManageModal from './CatalogManageModal';
 import EditProductModal from './EditProductModal';
 
 interface Props {
@@ -25,7 +27,7 @@ interface Props {
   onRefreshMeta: () => void;
 }
 
-type FilterMode = 'search' | 'category' | 'supplier' | 'plu';
+type FilterMode = 'search' | 'low' | 'category' | 'supplier' | 'plu';
 
 export default function WarehouseTab({ meta, onRefreshMeta }: Props) {
   const [mode, setMode] = useState<FilterMode>('search');
@@ -35,6 +37,8 @@ export default function WarehouseTab({ meta, onRefreshMeta }: Props) {
   const [pluMin, setPluMin] = useState('');
   const [pluMax, setPluMax] = useState('');
   const [onlyPlu, setOnlyPlu] = useState(false);
+  const [lowPreset, setLowPreset] = useState<'zero' | '3' | '5' | '10' | 'bito'>('3');
+  const [manageOpen, setManageOpen] = useState<'categories' | 'suppliers' | null>(null);
   const [items, setItems] = useState<Product[]>([]);
   const [loading, setLoading] = useState(false);
   const [msg, setMsg] = useState('');
@@ -119,7 +123,24 @@ export default function WarehouseTab({ meta, onRefreshMeta }: Props) {
   }, [query, mode, catStatus.version, catStatus.syncedAt]);
 
   useEffect(() => {
-    if (mode === 'search' || !items.length || !isCatalogReady()) return;
+    if (mode !== 'low') return;
+    if (!isCatalogReady()) {
+      setItems([]);
+      setMsg('Katalog yuklanishi kutilmoqda...');
+      return;
+    }
+    const maxMap = { zero: 0, '3': 3, '5': 5, '10': 10, bito: 999999 } as const;
+    const { items: hits } = getLowStockCatalogLocal({
+      maxThreshold: maxMap[lowPreset],
+      onlyBitoLimit: lowPreset === 'bito',
+      limit: 120,
+    });
+    setItems(hits);
+    setMsg(hits.length ? '' : 'Bu mezon bo\'yicha kam qolgan mahsulot topilmadi.');
+  }, [mode, lowPreset, catStatus.version, catStatus.syncedAt]);
+
+  useEffect(() => {
+    if (mode === 'search' || mode === 'low' || !items.length || !isCatalogReady()) return;
     setItems((prev) => prev.map((it) => getCatalogProductLocal(it.id) || it));
   }, [catStatus.version, catStatus.syncedAt]);
 
@@ -231,31 +252,46 @@ export default function WarehouseTab({ meta, onRefreshMeta }: Props) {
 
   const tabs: { id: FilterMode; label: string; icon: typeof Search }[] = [
     { id: 'search', label: 'Qidiruv', icon: Search },
+    { id: 'low', label: 'Kam qolganlar', icon: AlertTriangle },
     { id: 'category', label: 'Kategoriyalar', icon: Folder },
     { id: 'supplier', label: 'Taminotchilar', icon: Factory },
     { id: 'plu', label: 'PLU', icon: Hash },
   ];
 
+  const lowStats = isCatalogReady() ? getLowStockCatalogLocal({ maxThreshold: 5, limit: 1 }) : null;
+
   return (
     <div className="flex flex-col gap-3">
       {/* Minimal segmented filter pills */}
-      <div className="flex items-center gap-1.5 overflow-x-auto pb-0.5">
-        {tabs.map((t) => {
-          const Icon = t.icon;
-          const active = mode === t.id;
-          return (
-            <Button
-              key={t.id}
-              variant={active ? 'default' : 'outline'}
-              size="sm"
-              onClick={() => setMode(t.id)}
-              className="rounded-full"
-            >
-              <Icon className="h-3.5 w-3.5" />
-              <span>{t.label}</span>
-            </Button>
-          );
-        })}
+      <div className="flex items-center justify-between gap-2">
+        <div className="flex items-center gap-1.5 overflow-x-auto pb-0.5">
+          {tabs.map((t) => {
+            const Icon = t.icon;
+            const active = mode === t.id;
+            return (
+              <Button
+                key={t.id}
+                variant={active ? 'default' : 'outline'}
+                size="sm"
+                onClick={() => setMode(t.id)}
+                className="rounded-full shrink-0"
+              >
+                <Icon className="h-3.5 w-3.5" />
+                <span>{t.label}</span>
+              </Button>
+            );
+          })}
+        </div>
+        <Button
+          variant="outline"
+          size="sm"
+          onClick={() => setManageOpen(mode === 'supplier' ? 'suppliers' : 'categories')}
+          className="shrink-0"
+          title="Kategoriya va ta'minotchilarni tahrirlash"
+        >
+          <Settings2 className="h-3.5 w-3.5" />
+          <span className="hidden sm:inline">Boshqarish</span>
+        </Button>
       </div>
 
       {/* Controls */}
@@ -313,6 +349,32 @@ export default function WarehouseTab({ meta, onRefreshMeta }: Props) {
                   <span>Yangilash</span>
                 </button>
               </div>
+            </div>
+          )}
+
+          {mode === 'low' && (
+            <div className="flex flex-col gap-2">
+              <div className="flex flex-wrap items-center gap-1.5">
+                {([
+                  { id: 'zero', label: `Tugagan (0)${lowStats ? ` • ${lowStats.zeroCount}` : ''}` },
+                  { id: '3', label: '3 va kam' },
+                  { id: '5', label: `5 va kam${lowStats ? ` • ${lowStats.low5Count}` : ''}` },
+                  { id: '10', label: '10 va kam' },
+                  { id: 'bito', label: `Bito limiti${lowStats ? ` • ${lowStats.bitoLimitCount}` : ''}` },
+                ] as const).map((opt) => (
+                  <Button
+                    key={opt.id}
+                    size="sm"
+                    variant={lowPreset === opt.id ? 'default' : 'outline'}
+                    onClick={() => setLowPreset(opt.id)}
+                  >
+                    {opt.label}
+                  </Button>
+                ))}
+              </div>
+              <span className="text-[11px] text-zinc-500 dark:text-zinc-400">
+                Eng kam qoldiqli {items.length} ta mahsulot ko'rsatilmoqda.
+              </span>
             </div>
           )}
 
@@ -395,8 +457,18 @@ export default function WarehouseTab({ meta, onRefreshMeta }: Props) {
 
                 {/* Stock, PLU, Barcode */}
                 <div className="flex flex-wrap items-center gap-1.5">
-                  <Badge variant={p.stock > 0 ? 'success' : 'secondary'}>
+                  <Badge
+                    variant={p.stock > 0 ? 'success' : 'secondary'}
+                    className={
+                      p.stock <= 0
+                        ? 'bg-red-50 text-red-700 border-red-200 dark:bg-red-950/50 dark:text-red-300 dark:border-red-800'
+                        : p.stock <= (p.min_stock || 3)
+                        ? 'bg-amber-50 text-amber-700 border-amber-200 dark:bg-amber-950/50 dark:text-amber-300 dark:border-amber-800'
+                        : ''
+                    }
+                  >
                     Qoldiq: {p.stock} {p.unit}
+                    {p.stock <= 0 ? ' (Tugagan)' : p.stock <= (p.min_stock || 3) ? ' (Kam)' : ''}
                   </Badge>
                   {p.plu && (
                     <Badge variant="outline">
@@ -457,6 +529,15 @@ export default function WarehouseTab({ meta, onRefreshMeta }: Props) {
           onRefreshMeta();
         }}
       />
+
+      {manageOpen && (
+        <CatalogManageModal
+          meta={meta}
+          initialTab={manageOpen}
+          onClose={() => setManageOpen(null)}
+          onRefreshMeta={onRefreshMeta}
+        />
+      )}
 
       {scanForSearch && (
         <BarcodeScannerModal

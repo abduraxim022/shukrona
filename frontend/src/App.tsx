@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { BarChart3, Bell, BookOpen, Bot, Check, CheckCheck, FileText, Lock, LogOut, Moon, Package, PlusCircle, RefreshCw, Store, Sun, X } from 'lucide-react';
+import { BarChart3, Bell, BookOpen, Bot, Check, CheckCheck, ClipboardCheck, FileText, Lock, LogOut, Moon, Package, PlusCircle, RefreshCw, Store, Sun, X } from 'lucide-react';
 import { apiFetch, setToken } from './api';
 import type { MetaData } from './api';
 import { clearCatalog, initCatalog, syncCatalog } from './catalog';
@@ -11,11 +11,12 @@ import { Input } from './components/ui/input';
 import WarehouseTab from './components/WarehouseTab';
 import InvoiceTab from './components/InvoiceTab';
 import AddProductTab from './components/AddProductTab';
+import InventoryTab from './components/InventoryTab';
 import DashboardTab from './components/DashboardTab';
 import ChatbotTab from './components/ChatbotTab';
 import GuideModal from './components/GuideModal';
 
-type Tab = 'warehouse' | 'invoice' | 'add' | 'dashboard' | 'chat';
+type Tab = 'warehouse' | 'invoice' | 'add' | 'inventory' | 'dashboard' | 'chat';
 
 export default function App() {
   const [authed, setAuthed] = useState<boolean | null>(null);
@@ -191,6 +192,7 @@ export default function App() {
     { id: 'warehouse', label: 'Ombor', icon: Package },
     { id: 'invoice', label: 'Nakladnoy', icon: FileText },
     { id: 'add', label: "Qo'shish", icon: PlusCircle },
+    { id: 'inventory', label: 'Sanash', icon: ClipboardCheck },
     { id: 'dashboard', label: 'Tahlil', icon: BarChart3 },
     { id: 'chat', label: 'AI Chat', icon: Bot },
   ];
@@ -398,6 +400,7 @@ export default function App() {
             {tab === 'warehouse' && <WarehouseTab meta={meta} onRefreshMeta={() => loadMeta(true)} />}
             {tab === 'invoice' && <InvoiceTab meta={meta} onRefreshMeta={() => loadMeta(true)} />}
             {tab === 'add' && <AddProductTab meta={meta} onRefreshMeta={() => loadMeta(true)} />}
+            {tab === 'inventory' && <InventoryTab meta={meta} />}
             {tab === 'dashboard' && <DashboardTab meta={meta} onRefreshMeta={() => loadMeta(true)} />}
             {tab === 'chat' && <ChatbotTab meta={meta} onOpenDashboard={() => setTab('dashboard')} onRefreshMeta={() => loadMeta(true)} />}
           </>
@@ -405,7 +408,7 @@ export default function App() {
       </main>
 
       <nav className="shrink-0 z-40 border-t border-zinc-200/70 dark:border-zinc-800/70 bg-white/90 dark:bg-zinc-950/90 backdrop-blur-md pb-[env(safe-area-inset-bottom)]">
-        <div className="max-w-5xl mx-auto grid grid-cols-5 h-14">
+        <div className="max-w-5xl mx-auto grid grid-cols-6 h-14">
           {navItems.map((item) => {
             const Icon = item.icon;
             const active = tab === item.id;

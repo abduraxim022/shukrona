@@ -114,8 +114,14 @@ interface StoredCatalog {
 interface IndexedItem {
   p: Product;
   norm: string;
+  phonetic: string;
+  tokens: string[];
   bcs: string[];
   skuLower: string;
+}
+
+function toPhonetic(norm: string): string {
+  return norm.replace(/h/g, 'x').replace(/q/g, 'k');
 }
 
 export interface CatalogStatus {
@@ -162,9 +168,13 @@ function buildIndexes(list: Product[]) {
     if (p.plu && !byPlu.has(p.plu.trim())) {
       byPlu.set(p.plu.trim(), p);
     }
+    const norm = normSearch(p.name || '');
+    const tokens = norm.replace(/(\d)([a-z])/g, '$1 $2').replace(/([a-z])(\d)/g, '$1 $2').split(/[^a-z0-9]+/).filter(Boolean);
     return {
       p,
-      norm: normSearch(p.name || ''),
+      norm,
+      phonetic: toPhonetic(norm),
+      tokens,
       bcs,
       skuLower: (p.sku || '').trim().toLowerCase(),
     };
@@ -416,6 +426,8 @@ export function searchCatalogLocal(query: string, limit = 30): Product[] {
   }
 
   const qWords = qn.split(' ').filter((w) => w.length >= 2);
+  const qToks = qn.replace(/(\d)([a-z])/g, '$1 $2').replace(/([a-z])(\d)/g, '$1 $2').split(/[^a-z0-9]+/).filter(Boolean);
+  const qPhon = toPhonetic(qn);
   for (const item of catalogItems) {
     const id = item.p.id;
     if (seen.has(id)) continue;
@@ -434,9 +446,15 @@ export function searchCatalogLocal(query: string, limit = 30): Product[] {
       seen.add(id);
       const sc = item.norm === qn ? 5.2 : item.norm.startsWith(qn) ? 4.3 : 3.6;
       scored.push({ s: sc, p: item.p });
+    } else if (qToks.length > 1 && qToks.every((qw) => item.tokens.some((nt) => nt.startsWith(qw) || (qw.length >= 3 && nt.includes(qw))))) {
+      seen.add(id);
+      scored.push({ s: 3.3, p: item.p });
     } else if (qWords.length > 1 && qWords.every((w) => item.norm.includes(w))) {
       seen.add(id);
       scored.push({ s: 3.1, p: item.p });
+    } else if (qPhon.length >= 3 && item.phonetic.includes(qPhon)) {
+      seen.add(id);
+      scored.push({ s: 2.8, p: item.p });
     }
   }
 
@@ -453,11 +471,38 @@ export function searchCatalogLocal(query: string, limit = 30): Product[] {
 
   scored.sort((a, b) => {
     const diff = b.s - a.s;
-    if (Math.abs(diff) > 0.35) return diff;
+    if (Math.abs(diff) > 0.3) return diff;
     return b.p.stock - a.p.stock || diff;
   });
 
   return scored.slice(0, limit).map((x) => x.p);
+}
+
+export function getLowStockCatalogLocal(
+  opts: { maxThreshold?: number; onlyBitoLimit?: boolean; limit?: number } = {}
+): { items: Product[]; zeroCount: number; low5Count: number; bitoLimitCount: number } {
+  const { maxThreshold = 5, onlyBitoLimit = false, limit = 150 } = opts;
+  let zeroCount = 0;
+  let low5Count = 0;
+  let bitoLimitCount = 0;
+  const hits: Product[] = [];
+
+  for (const { p } of catalogItems) {
+    const s = Number(p.stock || 0);
+    const minS = Number(p.min_stock || 0);
+    if (s <= 0) zeroCount++;
+    if (s <= 5) low5Count++;
+    if (minS > 0 && s <= minS) bitoLimitCount++;
+
+    if (onlyBitoLimit) {
+      if (minS > 0 && s <= minS) hits.push(p);
+    } else if (s <= maxThreshold) {
+      hits.push(p);
+    }
+  }
+
+  hits.sort((a, b) => a.stock - b.stock || a.name.localeCompare(b.name));
+  return { items: hits.slice(0, limit), zeroCount, low5Count, bitoLimitCount };
 }
 
 const KNOWN_BITO_HIDDEN_PLUS: Record<number, string> = {

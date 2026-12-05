@@ -6,6 +6,7 @@ export interface Product {
   barcodes?: string[];
   plu: string;
   stock: number;
+  min_stock?: number;
   unit: string;
   breakdown: string;
   cost: number;
@@ -20,9 +21,11 @@ export interface MetaData {
   org_id: string;
   warehouse_id: string;
   warehouse_name: string;
-  categories: { id: string; name: string }[];
-  suppliers: { id: string; name: string }[];
+  categories: { id: string; name: string; item_count?: number }[];
+  suppliers: { id: string; name: string; phone?: string }[];
   units: { id: string; name: string; short_name: string }[];
+  payment_methods?: { id: string; name: string; type: string }[];
+  cashboxes?: { id: string; name: string; type: string }[];
 }
 
 export interface InvoiceCandidate {
@@ -48,6 +51,7 @@ export interface InvoiceItem {
   selling_price: number;
   category_id: string;
   category_name: string;
+  expiration_date?: string;
   is_new: boolean;
   skip?: boolean;
   matched_id: string;

@@ -203,6 +203,11 @@ let suppliersCacheTs = 0;
 let unitsCache = [];
 let warehousesCache = {};
 let priceIdsCache = {};
+let paymentMethodsCache = [];
+let paymentMethodsCacheTs = 0;
+let cashboxesCache = [];
+let cashboxesCacheTs = 0;
+let itemIncomePaymentTypeId = '';
 let productsCache = [];
 let productsCacheTs = 0;
 let productsFetchPromise = null;
@@ -758,6 +763,20 @@ export function extractUnitName(item) {
   return item.measure?.short_name || item.measure?.name || 'dona';
 }
 
+export function extractMinStock(item) {
+  const whMap = item?._warehouses;
+  if (whMap && typeof whMap === 'object' && !Array.isArray(whMap)) {
+    const w = (WAREHOUSE_ID && whMap[WAREHOUSE_ID]) || Object.values(whMap)[0];
+    if (w) return Number(w.red_line || w.yellow_line || w.standard || 0);
+  }
+  const whs = item?.warehouses;
+  if (Array.isArray(whs) && whs.length) {
+    const w = whs.find((x) => (x.warehouse_id || x.warehouse?._id) === WAREHOUSE_ID) || whs[0];
+    if (w) return Number(w.red_line || w.yellow_line || w.standard || 0);
+  }
+  return 0;
+}
+
 export function extractPlu(item) {
   for (const cf of item.custom_fields || []) {
     if (cf._id === PLU_FIELD_ID || String(cf.name || '').toLowerCase().includes('plu')) {
@@ -1257,9 +1276,25 @@ export async function createSupplier(name, phone = '') {
 }
 
 export async function updateSupplierName(supplierId, newName) {
-  const res = (await bitoPost('/supplier/update', { _id: supplierId, name: toLatin(newName) })).data || {};
+  return updateSupplier(supplierId, { newName });
+}
+
+export async function updateSupplier(supplierId, { newName = null, phone = null } = {}) {
+  const payload = { _id: supplierId };
+  if (newName !== null && String(newName).trim()) payload.name = toLatin(newName);
+  if (phone !== null) payload.phone_number = String(phone).trim();
+  const res = (await bitoPost('/supplier/update', payload)).data || {};
   suppliersCache = [];
   suppliersCacheTs = 0;
+  bumpCatalogVersion();
+  return res;
+}
+
+export async function deleteSupplier(supplierId) {
+  const res = await bitoDelete(`/supplier/delete/${supplierId}`);
+  suppliersCache = [];
+  suppliersCacheTs = 0;
+  invalidateProductsCache();
   bumpCatalogVersion();
   return res;
 }
@@ -1288,6 +1323,177 @@ export async function updateCategoryName(categoryId, newName) {
   invalidateProductsCache();
   bumpCatalogVersion();
   return res;
+}
+
+export async function deleteCategory(categoryId) {
+  const res = await bitoDelete(`/category/delete/${categoryId}`);
+  categoriesCache = [];
+  categoriesCacheTs = 0;
+  invalidateProductsCache();
+  bumpCatalogVersion();
+  return res;
+}
+
+export async function getPaymentMethods(forceRefresh = false) {
+  const now = Date.now();
+  if (!forceRefresh && paymentMethodsCache.length && now - paymentMethodsCacheTs < 300_000) {
+    return paymentMethodsCache;
+  }
+  const d = await bitoGet('/payment-method/get-all');
+  const list = d?.data?.data || d?.data || [];
+  paymentMethodsCache = list.filter((m) => !m.is_deleted && !m.is_archived && m.is_enabled !== false);
+  paymentMethodsCacheTs = now;
+  return paymentMethodsCache;
+}
+
+export async function getCashboxes(forceRefresh = false) {
+  const now = Date.now();
+  if (!forceRefresh && cashboxesCache.length && now - cashboxesCacheTs < 300_000) {
+    return cashboxesCache;
+  }
+  const d = await bitoGet('/cashbox/get-all');
+  const all = (d?.data || []).filter((c) => !c.is_deleted && !c.is_archived);
+  const orgBoxes = ORG_ID ? all.filter((c) => c.organization_id === ORG_ID) : all;
+  const list = orgBoxes.length ? orgBoxes : all;
+  // Prefer ordinary operational cashbox ('kassa') or 'main' consistently
+  list.sort((a, b) => {
+    const aKassa = normSearch(a.name) === 'kassa' ? 0 : a.type === 'main' ? 1 : 2;
+    const bKassa = normSearch(b.name) === 'kassa' ? 0 : b.type === 'main' ? 1 : 2;
+    return aKassa - bKassa;
+  });
+  cashboxesCache = list;
+  cashboxesCacheTs = now;
+  return cashboxesCache;
+}
+
+async function getItemIncomePaymentTypeId() {
+  if (itemIncomePaymentTypeId) return itemIncomePaymentTypeId;
+  const res = await bitoPost('/payment-type/get-all', {}).catch(() => null);
+  const list = res?.data || [];
+  const found = list.find((p) => p.payment_type === 'ITEM_INCOME' && !p.is_deleted)
+    || list.find((p) => p.transaction_type === 'expense' && p.user_type === 'supplier' && !p.is_deleted);
+  itemIncomePaymentTypeId = found?._id || found?.id || '6a0b10b5142583c466eb88ce';
+  return itemIncomePaymentTypeId;
+}
+
+export async function payPurchaseExpense({ invoiceId, supplierId = '', amount, paymentMethodId, cashboxId = '' }) {
+  const payAmt = Math.round(Number(amount || 0));
+  if (!invoiceId || !paymentMethodId || payAmt <= 0) return null;
+
+  const [paymentTypeId, cashboxes, supRes] = await Promise.all([
+    getItemIncomePaymentTypeId(),
+    getCashboxes(),
+    supplierId && supplierId !== 'none' ? bitoGet(`/supplier/get-by-id/${supplierId}`).catch(() => null) : Promise.resolve(null),
+  ]);
+
+  let sid = supplierId;
+  if (!sid || sid === 'none') {
+    const sups = await getSuppliers();
+    const noSup = sups.find((s) => normSearch(s.name) === 'taminotchisiz');
+    sid = noSup?._id || noSup?.id || sups[0]?._id || '';
+  }
+  const personId = supRes?.data?.person?._id || supRes?.data?.person_id || sid;
+  const cbId = cashboxId || cashboxes[0]?._id || cashboxes[0]?.id || '';
+  if (!cbId) throw new Error('Kassa topilmadi');
+
+  const payload = {
+    invoice_id: invoiceId,
+    payment_type_id: paymentTypeId,
+    cashbox_id: cbId,
+    payment_method_id: paymentMethodId,
+    supplier_id: sid,
+    person_id: personId,
+    employee_id: RESPONSIBLE_ID,
+    user_type: 'supplier',
+    amount: payAmt,
+    paid: payAmt,
+    currency_id: CURRENCY_ID,
+    atachments: [],
+  };
+  return (await bitoPost('/transaction/expense', payload)).data || {};
+}
+
+export async function reconcileInventory(items, note = 'Invertizatsiya') {
+  const valid = (items || []).filter((it) => it && it.product_id && Number.isFinite(Number(it.counted)) && Number(it.counted) >= 0);
+  if (!valid.length) return { adjusted_count: 0, shortage_count: 0, surplus_count: 0, unchanged_count: 0, touched_ids: [] };
+
+  const shortages = [];
+  const surpluses = [];
+  const exactTargets = new Map();
+  let unchanged = 0;
+
+  // Fetch live current stock from Bito in batches of 6 so deltas are exact
+  for (let i = 0; i < valid.length; i += 6) {
+    const chunk = valid.slice(i, i + 6);
+    await Promise.all(
+      chunk.map(async (it) => {
+        const pid = it.product_id;
+        const target = Math.round(Number(it.counted) * 1000) / 1000;
+        const cur = await bitoGet(`/product/get-by-id/${pid}`).then((r) => r?.data).catch(() => productsById.get(pid));
+        if (!cur) return;
+        const sysStock = Math.round(extractStock(cur) * 1000) / 1000;
+        const delta = Math.round((target - sysStock) * 1000) / 1000;
+        if (Math.abs(delta) < 0.0001) {
+          unchanged++;
+          return;
+        }
+        exactTargets.set(pid, { cur, target });
+        if (delta < 0) {
+          shortages.push({ product_id: pid, amount: Math.abs(delta) });
+        } else {
+          const pr = getPricesQuick(pid);
+          surpluses.push({
+            product_id: pid,
+            amount: delta,
+            cost: Number(it.cost || pr.cost || 0),
+            selling_price: Number(it.sell || pr.sell || 0),
+          });
+        }
+      })
+    );
+  }
+
+  if (shortages.length) {
+    const reasonId = await getWriteOffReasonId();
+    await bitoPost('/write-off/create', {
+      organization_id: ORG_ID,
+      source_warehouse_id: WAREHOUSE_ID,
+      currency_id: CURRENCY_ID,
+      write_date: new Date().toISOString(),
+      responsible_id: RESPONSIBLE_ID,
+      reason_id: reasonId,
+      action: 'remove',
+      products: shortages,
+      note: note || 'Invertizatsiya',
+    });
+  }
+
+  if (surpluses.length) {
+    await createPurchase({
+      items: surpluses,
+      supplierId: '',
+      note: note || 'Invertizatsiya',
+    });
+  }
+
+  for (const [pid, { cur, target }] of exactTargets.entries()) {
+    setProductMainWarehouseStock(cur, target);
+    recordWriteOverlay(pid, { exactStock: target, minStock: undefined, rawProduct: cur });
+    upsertCachedProduct(cur);
+  }
+  if (exactTargets.size) {
+    setTimeout(() => {
+      for (const pid of exactTargets.keys()) refreshProductById(pid).catch(() => null);
+    }, 5000);
+  }
+
+  return {
+    adjusted_count: exactTargets.size,
+    shortage_count: shortages.length,
+    surplus_count: surpluses.length,
+    unchanged_count: unchanged,
+    touched_ids: [...exactTargets.keys()],
+  };
 }
 
 function isHardClient4xx(err) {
@@ -1421,7 +1627,7 @@ export async function createPurchase({ items, supplierId = '', note = '0709 mbt'
         const cleanCost = Math.max(0, Number(it.cost) || 0);
         const cleanSell = Math.max(0, Number(it.selling_price) || 0);
         const finalCost = Math.round(cleanCost * ratio * 100) / 100;
-        return {
+        const line = {
           product_id: it.product_id,
           amount: Number(it.amount),
           cost: finalCost,
@@ -1432,6 +1638,11 @@ export async function createPurchase({ items, supplierId = '', note = '0709 mbt'
             ? [{ price_id: sotuvPid, amount: cleanSell }]
             : [],
         };
+        const expRaw = String(it.expiration_date || '').trim();
+        if (expRaw) {
+          line.expiration_date = expRaw.includes('T') ? expRaw : `${expRaw.slice(0, 10)}T00:00:00.000Z`;
+        }
+        return line;
       }),
     }],
     additional_costs: [],

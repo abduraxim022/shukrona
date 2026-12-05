@@ -16,7 +16,7 @@ import {
 } from 'lucide-react';
 import { apiFetch, fmt } from '../api';
 import type { DashboardData, DashboardProblemItem, MetaData, Product } from '../api';
-import { getCatalogProductLocal } from '../catalog';
+import { getCatalogProductLocal, getLowStockCatalogLocal, isCatalogReady } from '../catalog';
 import { toast } from '../toast';
 import { Badge } from './ui/badge';
 import { Button } from './ui/button';
@@ -179,6 +179,16 @@ export default function DashboardTab({ meta, onRefreshMeta }: Props) {
   const maxPmGross = data?.summary?.payment_methods?.length
     ? Math.max(...data.summary.payment_methods.map((m) => m.gross_sales), 1)
     : 1;
+  const totalCatSales = data?.categories?.reduce((s, c) => s + Math.max(0, c.gross_sales), 0) || data?.summary?.gross_sales || 1;
+  const totalPmSales = data?.summary?.payment_methods?.reduce((s, m) => s + Math.max(0, m.gross_sales), 0) || data?.summary?.gross_sales || 1;
+  const totalEmpSales = data?.employees?.reduce((s, e) => s + Math.max(0, e.gross_sales), 0) || data?.summary?.gross_sales || 1;
+  const totalProdSales = data?.summary?.gross_sales || 1;
+  const lowSummary = isCatalogReady() ? getLowStockCatalogLocal({ maxThreshold: 5, limit: 15 }) : null;
+  const fmtPct = (part: number, total: number) => {
+    if (total <= 0 || part <= 0) return '0%';
+    const v = Math.round((part / total) * 1000) / 10;
+    return `${v}%`;
+  };
 
   const prodList = !data
     ? []
@@ -344,11 +354,14 @@ export default function DashboardTab({ meta, onRefreshMeta }: Props) {
                     <div className="flex flex-col gap-2.5">
                       {data.summary.payment_methods.map((pm) => {
                         const pct = Math.max(4, Math.round((pm.gross_sales / maxPmGross) * 100));
+                        const share = fmtPct(pm.gross_sales, totalPmSales);
                         return (
                           <div key={pm.name} className="flex flex-col gap-1 text-xs">
-                            <div className="flex items-center justify-between">
+                            <div className="flex items-center justify-between gap-2">
                               <span className="font-medium text-zinc-800 dark:text-zinc-200">{pm.name}</span>
-                              <span className="font-semibold text-zinc-950 dark:text-zinc-50">{fmt(pm.gross_sales)} so'm</span>
+                              <span className="font-semibold text-zinc-950 dark:text-zinc-50">
+                                {fmt(pm.gross_sales)} so'm <Badge variant="secondary" className="ml-1 text-[10px]">{share}</Badge>
+                              </span>
                             </div>
                             <div className="h-1.5 w-full rounded-full bg-zinc-100 dark:bg-zinc-800 overflow-hidden">
                               <div className="h-full rounded-full bg-zinc-900 dark:bg-zinc-100" style={{ width: `${pct}%` }} />
@@ -378,7 +391,9 @@ export default function DashboardTab({ meta, onRefreshMeta }: Props) {
                           className="rounded-lg border border-zinc-200 dark:border-zinc-800 bg-zinc-50 dark:bg-zinc-950/60 p-2.5 text-xs flex items-center justify-between gap-2"
                         >
                           <div className="min-w-0">
-                            <div className="font-semibold text-zinc-900 dark:text-zinc-100 truncate">{e.name}</div>
+                            <div className="font-semibold text-zinc-900 dark:text-zinc-100 truncate">
+                              {e.name} <Badge variant="outline" className="ml-1 text-[10px]">{fmtPct(e.gross_sales, totalEmpSales)}</Badge>
+                            </div>
                             <div className="text-[11px] text-zinc-500 dark:text-zinc-400">
                               {e.receipts} chek • O'rtacha: {fmt(e.average_sale)} so'm
                             </div>
@@ -409,17 +424,20 @@ export default function DashboardTab({ meta, onRefreshMeta }: Props) {
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
                     {data.categories.slice(0, 14).map((c) => {
                       const pct = Math.max(3, Math.round((c.gross_sales / maxCatGross) * 100));
+                      const share = fmtPct(c.gross_sales, totalCatSales);
                       return (
                         <div key={c.id || c.name} className="rounded-lg border border-zinc-200 dark:border-zinc-800 p-2.5 text-xs flex flex-col gap-1.5">
                           <div className="flex items-center justify-between gap-2">
                             <span className="font-semibold text-zinc-900 dark:text-zinc-100 truncate">{c.name}</span>
-                            <span className="font-semibold text-zinc-950 dark:text-zinc-50 shrink-0">{fmt(c.gross_sales)} so'm</span>
+                            <span className="font-semibold text-zinc-950 dark:text-zinc-50 shrink-0">
+                              {fmt(c.gross_sales)} so'm <Badge variant="secondary" className="ml-1 text-[10px]">{share}</Badge>
+                            </span>
                           </div>
                           <div className="h-1.5 w-full rounded-full bg-zinc-100 dark:bg-zinc-800 overflow-hidden">
                             <div className="h-full rounded-full bg-zinc-700 dark:bg-zinc-300" style={{ width: `${pct}%` }} />
                           </div>
                           <div className="flex items-center justify-between text-[11px] text-zinc-500 dark:text-zinc-400">
-                            <span>{c.items_sold} birlik</span>
+                            <span>Ulushi: {share} • {c.items_sold} birlik</span>
                             <span className="text-emerald-700 dark:text-emerald-400">
                               Foyda: {fmt(c.profit)} ({c.margin}%)
                             </span>
@@ -430,6 +448,35 @@ export default function DashboardTab({ meta, onRefreshMeta }: Props) {
                   </div>
                 </CardContent>
               </Card>
+
+              {lowSummary && (
+                <Card className="md:col-span-2">
+                  <CardContent className="p-4 flex flex-col gap-2.5">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="flex items-center gap-2 text-sm font-semibold">
+                        <AlertTriangle className="h-4 w-4 text-amber-600 dark:text-amber-400" />
+                        <span>Kam qolgan mahsulotlar</span>
+                      </div>
+                      <div className="flex items-center gap-1.5 text-xs">
+                        <Badge variant="outline">Tugagan (0): {lowSummary.zeroCount}</Badge>
+                        <Badge variant="outline">5 ta va kam: {lowSummary.low5Count}</Badge>
+                      </div>
+                    </div>
+                    {lowSummary.items.length > 0 && (
+                      <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                        {lowSummary.items.slice(0, 6).map((p) => (
+                          <div key={p.id} className="rounded-lg border border-zinc-200 dark:border-zinc-800 bg-zinc-50 dark:bg-zinc-950/60 p-2 text-xs flex items-center justify-between gap-2">
+                            <span className="font-medium truncate">{p.name}</span>
+                            <Badge variant={p.stock <= 0 ? 'secondary' : 'outline'} className="shrink-0">
+                              {p.stock} {p.unit}
+                            </Badge>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </CardContent>
+                </Card>
+              )}
             </div>
           )}
 
@@ -476,7 +523,7 @@ export default function DashboardTab({ meta, onRefreshMeta }: Props) {
                               : `${fmt(p.gross_sales)} so'm`}
                           </div>
                           <div className="text-[11px] text-zinc-500 dark:text-zinc-400 whitespace-nowrap">
-                            {p.items_sold} {p.unit} sotilgan
+                            {fmtPct(p.gross_sales, totalProdSales)} • {p.items_sold} {p.unit}
                           </div>
                         </div>
                       </div>
