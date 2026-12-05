@@ -559,7 +559,7 @@ export default function AddProductTab({ meta, onRefreshMeta }: Props) {
 
   const newCatSuggestions = useMemo(
     () => (isNew ? suggestCategoriesForName(name, meta.categories, 4) : []),
-    [isNew, name, meta.categories, catStatus.version, catStatus.syncedAt]
+    [isNew, name, meta.categories]
   );
 
   const allowedUnits = useMemo(() => {
@@ -583,7 +583,7 @@ export default function AddProductTab({ meta, onRefreshMeta }: Props) {
 
   const existingCatSuggestions = useMemo(
     () => (!isNew && selectedExisting ? suggestCategoriesForName(selectedExisting.name, meta.categories, 4) : []),
-    [isNew, selectedExisting, meta.categories, catStatus.version, catStatus.syncedAt]
+    [isNew, selectedExisting, meta.categories]
   );
 
   const supplierCtx = useMemo(() => {
@@ -609,7 +609,7 @@ export default function AddProductTab({ meta, onRefreshMeta }: Props) {
       names,
       suppliers: meta.suppliers,
     }, 4);
-  }, [selectedExisting, queue, categoryId, name, meta.suppliers, catStatus.version, catStatus.syncedAt]);
+  }, [selectedExisting, queue, categoryId, name, meta.suppliers]);
 
   return (
     <div className="flex flex-col gap-3">
@@ -717,10 +717,13 @@ export default function AddProductTab({ meta, onRefreshMeta }: Props) {
           ) : (
             <>
               <div className="flex flex-col gap-2">
-                <div className="flex items-center justify-between gap-2">
-                  <label className="text-xs font-medium text-zinc-500">Mahsulot nomi yoki shtrix-kod *</label>
+                <div className="flex items-center justify-between gap-2 flex-wrap">
+                  <div className="flex items-center gap-1.5">
+                    <Badge variant="outline" className="text-[11px]">Yangi mahsulot</Badge>
+                    <label className="text-xs font-medium text-zinc-500">Nomi yoki shtrix-kod *</label>
+                  </div>
                   <span className="text-[11px] text-zinc-400 flex items-center gap-1">
-                    <Search className="h-3 w-3" /> Avtomatik qidiradi
+                    <Search className="h-3 w-3" /> Ombordan avtomatik qidiradi
                   </span>
                 </div>
                 <div className="flex gap-2">
@@ -763,19 +766,34 @@ export default function AddProductTab({ meta, onRefreshMeta }: Props) {
 
                 {searching && <span className="text-xs text-zinc-400">Ombordan tekshirilmoqda...</span>}
                 {!searching && matches.length > 0 && (
-                  <div className="flex flex-col gap-1 max-h-40 overflow-y-auto border border-zinc-200 dark:border-zinc-800 rounded-lg p-1.5 bg-zinc-50 dark:bg-zinc-950">
-                    <div className="text-[11px] text-zinc-500 px-1 flex items-center justify-between">
-                      <span>Omborda o'xshash mahsulot topildi (tanlang yoki yangi yarating):</span>
+                  <div className="flex flex-col gap-1 max-h-44 overflow-y-auto border border-emerald-200/80 dark:border-emerald-900/60 rounded-lg p-1.5 bg-emerald-50/40 dark:bg-emerald-950/20">
+                    <div className="text-[11px] font-medium text-emerald-700 dark:text-emerald-400 px-1">
+                      Omborda mavjud ({matches.length} ta) — kirim qilish uchun tanlang:
                     </div>
                     {matches.slice(0, 6).map((m) => (
                       <button
                         key={m.id}
                         type="button"
                         onClick={() => selectProduct(m)}
-                        className="text-left rounded-md px-2.5 py-2 text-xs bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 hover:bg-zinc-100 dark:hover:bg-zinc-800 cursor-pointer flex items-center justify-between gap-2"
+                        className="text-left rounded-md px-2.5 py-2 text-xs bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 hover:border-emerald-400 dark:hover:border-emerald-700 cursor-pointer flex items-center justify-between gap-2"
                       >
-                        <span className="font-medium text-zinc-900 dark:text-zinc-100 truncate">{m.name}</span>
-                        <span className="text-zinc-500 dark:text-zinc-400 shrink-0">{m.stock} {m.unit}</span>
+                        <div className="min-w-0">
+                          <div className="font-medium text-zinc-900 dark:text-zinc-100 truncate">{m.name}</div>
+                          <div className="text-[11px] text-zinc-500 dark:text-zinc-400 truncate">
+                            {m.sell > 0 ? `Sotish: ${fmt(m.sell)} so'm` : 'Narxsiz'}
+                            {m.category_name ? ` • ${m.category_name}` : ''}
+                          </div>
+                        </div>
+                        <Badge
+                          variant="outline"
+                          className={
+                            m.stock <= 0
+                              ? 'shrink-0 border-red-300 text-red-600 dark:border-red-900 dark:text-red-400'
+                              : 'shrink-0'
+                          }
+                        >
+                          {m.stock} {m.unit}
+                        </Badge>
                       </button>
                     ))}
                   </div>
@@ -861,21 +879,21 @@ export default function AddProductTab({ meta, onRefreshMeta }: Props) {
           )}
 
           <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
-            <div>
+            <div className="min-w-0">
               <label className="text-xs font-medium text-zinc-500 mb-1 block">Miqdor</label>
               <Input type="number" placeholder="1" value={qty} onChange={(e) => setQty(e.target.value)} />
             </div>
-            <div>
+            <div className="min-w-0">
               <label className="text-xs font-medium text-zinc-500 mb-1 block">Kelish</label>
               <Input type="number" placeholder="0" value={cost} onChange={(e) => setCost(e.target.value)} />
             </div>
-            <div>
+            <div className="min-w-0">
               <label className="text-xs font-medium text-zinc-500 mb-1 block">Sotish</label>
               <Input type="number" placeholder="0" value={sell} onChange={(e) => setSell(e.target.value)} />
             </div>
-            <div>
+            <div className="min-w-0">
               <label className="text-xs font-medium text-zinc-500 mb-1 block">Yaroqlilik muddati</label>
-              <Input type="date" value={expDate} onChange={(e) => setExpDate(e.target.value)} />
+              <Input type="date" className="w-full min-w-0" value={expDate} onChange={(e) => setExpDate(e.target.value)} />
             </div>
           </div>
 
@@ -1151,21 +1169,21 @@ export default function AddProductTab({ meta, onRefreshMeta }: Props) {
             )}
 
             <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
-              <div>
+              <div className="min-w-0">
                 <label className="text-xs font-medium text-zinc-500 dark:text-zinc-400 mb-1 block">Miqdor</label>
                 <Input type="number" value={eqQty} onChange={(e) => setEqQty(e.target.value)} />
               </div>
-              <div>
+              <div className="min-w-0">
                 <label className="text-xs font-medium text-zinc-500 dark:text-zinc-400 mb-1 block">Kelish</label>
                 <Input type="number" placeholder="0" value={eqCost} onChange={(e) => setEqCost(e.target.value)} />
               </div>
-              <div>
+              <div className="min-w-0">
                 <label className="text-xs font-medium text-zinc-500 dark:text-zinc-400 mb-1 block">Sotish</label>
                 <Input type="number" placeholder="0" value={eqSell} onChange={(e) => setEqSell(e.target.value)} />
               </div>
-              <div>
+              <div className="min-w-0">
                 <label className="text-xs font-medium text-zinc-500 dark:text-zinc-400 mb-1 block">Yaroqlilik muddati</label>
-                <Input type="date" value={eqExpDate} onChange={(e) => setEqExpDate(e.target.value)} />
+                <Input type="date" className="w-full min-w-0" value={eqExpDate} onChange={(e) => setEqExpDate(e.target.value)} />
               </div>
             </div>
 
@@ -1252,16 +1270,39 @@ export default function AddProductTab({ meta, onRefreshMeta }: Props) {
       {scanTarget && (
         <BarcodeScannerModal
           onClose={() => setScanTarget(null)}
-          onDetected={(code) => {
+          onDetected={async (code) => {
             if (scanTarget === 'barcode') {
               setBarcode(code);
             } else if (scanTarget === 'editQueue') {
               setEqBarcode(code);
             } else {
-              setName(code);
-              setSearchQ(code);
-              setBarcode(code);
-              findExisting(code, true);
+              const localHit = isCatalogReady() ? findCatalogBarcodeLocal(code) : null;
+              if (localHit) {
+                setName(localHit.name);
+                setSearchQ(localHit.name);
+                selectProduct(localHit);
+              } else {
+                setSearching(true);
+                try {
+                  const res = await apiFetch<{ items: Product[] }>(`/api/products/search?q=${encodeURIComponent(code)}`);
+                  if (res.items.length > 0) {
+                    mergeCatalogProducts(res.items);
+                    selectProduct(res.items[0]);
+                  } else {
+                    setSelectedExisting(null);
+                    setIsNew(true);
+                    setBarcode(code);
+                    setName('');
+                    setSearchQ('');
+                    toast.info('Yangi shtrix-kod', `${code} omborda topilmadi — nomini kiriting`);
+                    setTimeout(() => nameInputRef.current?.focus(), 60);
+                  }
+                } catch {
+                  setBarcode(code);
+                } finally {
+                  setSearching(false);
+                }
+              }
             }
             setScanTarget(null);
           }}
